@@ -1,0 +1,145 @@
+# =============================================================================
+# Danish Listening Studio — root .gitignore
+# Lockfiles (package-lock.json, pnpm-lock.yaml, yarn.lock, uv.lock,
+# poetry.lock, .terraform.lock.hcl), wrangler.toml / wrangler.json(c),
+# .env.example files, CLAUDE.md, docs/ and .github/workflows/ are tracked.
+# Do not add patterns that would ignore them.
+# =============================================================================
+
+# --- macOS -------------------------------------------------------------------
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+.fseventsd
+.TemporaryItems
+.DocumentRevisions-V100
+.VolumeIcon.icns
+Icon?
+
+# --- Python ------------------------------------------------------------------
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+# Caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.pyright/
+.hypothesis/
+.tox/
+.nox/
+# Coverage
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+# Build artifacts
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+wheels/
+pip-wheel-metadata/
+
+# --- Node.js -----------------------------------------------------------------
+node_modules/
+.pnpm-store/
+.npm/
+.yarn/cache/
+.yarn/install-state.gz
+.eslintcache
+.stylelintcache
+*.tsbuildinfo
+.vite/
+.turbo/
+.cache/
+coverage/
+*.lcov
+.nyc_output/
+dist-ssr/
+dev-dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+
+# --- Environment files and secrets -------------------------------------------
+.env
+.env.*
+!.env.example
+!.env.*.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+credentials.json
+
+# --- Cloudflare Wrangler local state -----------------------------------------
+.wrangler/
+.mf/
+
+# --- Terraform ---------------------------------------------------------------
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfplan.*
+tfplan
+crash.log
+crash.*.log
+*.tfvars
+*.tfvars.json
+!*.tfvars.example
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+
+# --- Local audio and generated transcripts -----------------------------------
+data/audio/*
+data/transcripts/*
+*.mp3
+*.m4a
+*.wav
+*.flac
+*.ogg
+*.opus
+*.aac
+*.webm
+
+# --- Local databases ---------------------------------------------------------
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+
+# --- Claude Code personal configuration --------------------------------------
+.claude/settings.local.json
+CLAUDE.local.md
+
+# --- Logs --------------------------------------------------------------------
+logs/
+*.log

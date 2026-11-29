@@ -1,0 +1,169 @@
+# Danish Listening Studio
+
+A personal, AI-assisted Danish listening-practice application. Import Danish audio, generate a word-timestamped Danish transcript and a synchronized English translation, then practise with transcript-highlighted playback, sentence repetition and speed control — online or offline on iPhone.
+
+> **Status: pre-implementation.** This repository currently contains only project documentation and repository configuration. Every feature, component and workflow described below is **planned** unless it is explicitly marked as implemented. See [Current project status](#current-project-status).
+
+## Vision and objectives
+
+**Vision:** turn any Danish audio the user legitimately owns into an interactive, bilingual listening lesson.
+
+**Objectives**
+
+- Improve Danish listening comprehension through repeated, synchronized exposure to real speech.
+- Keep audio, transcripts and learning data private to the user.
+- Run AI processing locally to avoid per-minute cloud AI costs and keep audio off third-party AI services.
+- Operate within Cloudflare free-tier limits wherever practical.
+- Be maintainable as a professional-quality codebase: typed, tested, reproducible and managed as code.
+
+## Functional requirements
+
+All requirements are **planned**; none are implemented yet.
+
+| # | Requirement | Status |
+|---|---|---|
+| FR1 | Import Danish audio files | Planned |
+| FR2 | Generate Danish transcripts with word-level timestamps | Planned |
+| FR3 | Generate English translations synchronized to Danish segments | Planned |
+| FR4 | Batch audio processing | Planned |
+| FR5 | Synchronized audio playback with transcript highlighting | Planned |
+| FR6 | Sentence repetition and playback speed adjustment | Planned |
+| FR7 | Offline listening on iPhone | Planned |
+| FR8 | Learning progress synchronized across devices | Planned |
+
+## Technology stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React, TypeScript, Vite, Progressive Web App (PWA) |
+| Backend API | Cloudflare Workers, Hono |
+| Database | Cloudflare D1 |
+| Object storage | Private Cloudflare R2 buckets |
+| Authentication | Cloudflare Zero Trust Access |
+| Local AI processing | Python, Whisper, local Danish→English translation model |
+| Audio processing | FFmpeg |
+| Infrastructure as Code | Terraform |
+| CI/CD | GitHub Actions |
+| Testing | Pytest, Vitest, Playwright |
+
+The specific translation model, JavaScript package manager, Python lockfile tool and Python type checker have not been selected yet.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user["Learner<br/>iPhone / desktop browser"]
+
+    subgraph local["Local workstation"]
+        proc["Audio processor<br/>Python + FFmpeg"]
+        asr["Whisper<br/>Danish ASR"]
+        mt["Local translation model<br/>Danish to English"]
+        proc --> asr
+        proc --> mt
+    end
+
+    subgraph cf["Cloudflare"]
+        access["Zero Trust Access"]
+        pwa["PWA static assets"]
+        api["Workers API<br/>Hono"]
+        d1[("D1<br/>metadata and progress")]
+        r2[("R2 private bucket<br/>audio and transcripts")]
+        api --> d1
+        api --> r2
+    end
+
+    user --> access
+    access --> pwa
+    access --> api
+    proc -->|"authenticated upload"| access
+```
+
+The full design is in [docs/architecture/overview.md](docs/architecture/overview.md). Key decisions are recorded as Architecture Decision Records:
+
+- [ADR 0001 — Cloudflare serverless platform](docs/architecture/adr/0001-cloudflare-serverless.md)
+- [ADR 0002 — Local AI processing](docs/architecture/adr/0002-local-ai-processing.md)
+- [ADR 0003 — Monorepo](docs/architecture/adr/0003-monorepo.md)
+- [ADR 0004 — Environment isolation](docs/architecture/adr/0004-environment-isolation.md)
+
+## Repository structure
+
+```
+.
+├── apps/
+│   ├── web/                 # React + Vite PWA (planned)
+│   └── api/                 # Cloudflare Workers + Hono API (planned)
+├── packages/
+│   └── shared/              # Shared TypeScript types and schemas (planned)
+├── tools/
+│   └── audio-processor/     # Local Python pipeline: FFmpeg, Whisper, translation (planned)
+├── infrastructure/
+│   └── terraform/           # Cloudflare infrastructure as code (planned)
+├── .github/
+│   └── workflows/           # GitHub Actions CI/CD (planned)
+├── docs/
+│   ├── architecture/        # Architecture overview and ADRs
+│   └── runbooks/            # Operational runbooks (planned)
+├── data/                    # Local-only audio and transcripts — git-ignored
+│   ├── audio/
+│   └── transcripts/
+├── CLAUDE.md                # Engineering instructions for AI-assisted development
+├── CONTRIBUTING.md
+├── SECURITY.md
+└── README.md
+```
+
+## Development workflow (planned)
+
+1. Work on one authorized task at a time on a feature branch from `main`.
+2. Commit using Conventional Commits.
+3. Open a pull request; automated quality gates (lint, type-check, tests, build, dependency scanning) must pass.
+4. Review and merge into `main`.
+5. Deploy to DEV automatically, promote to TEST, and promote to PROD only after manual approval.
+
+Details: [CONTRIBUTING.md](CONTRIBUTING.md). Security policy: [SECURITY.md](SECURITY.md).
+
+## Roadmap
+
+Phases are sequential targets, not commitments to dates.
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
+| 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | Planned |
+| 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Planned |
+| 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Planned |
+| 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Planned |
+| 5. Web player | Synchronized playback, highlighting, sentence repeat, speed control | Planned |
+| 6. Offline PWA | Service worker, offline audio and transcript caching on iPhone | Planned |
+| 7. Progress sync | Cross-device progress with conflict handling | Planned |
+| 8. Hardening | Observability, runbooks, backup/restore, security review | Planned |
+
+## Cost optimization strategy
+
+The goal is to operate within Cloudflare's free tier, but **zero cost is not guaranteed** and Cloudflare does not guarantee uninterrupted availability on any plan.
+
+- **Free-tier first:** Workers, D1, R2 and Zero Trust Access are used within their free allowances. Limits are published by Cloudflare and may change; check current pricing pages rather than relying on figures in this repository.
+- **Quotas are account-level:** free-tier allowances are generally shared across every Worker, database and bucket in the Cloudflare account, so DEV, TEST and PROD consume the same quota.
+- **Local AI:** transcription and translation run on the user's own machine, so there is no per-minute cloud AI cost.
+- **Efficient media:** audio is compressed with FFmpeg before upload to reduce storage and transfer.
+- **No billable resources without approval:** paid plans, paid features or resources outside the free tier are never provisioned without explicit approval.
+- **Guardrails (planned):** usage monitoring and billing notifications in the Cloudflare dashboard where available.
+
+## Current project status
+
+| Item | Status |
+|---|---|
+| Engineering instructions (`CLAUDE.md`) | Implemented |
+| Monorepo directory layout and `.gitignore` | Implemented |
+| Project documentation and ADRs | Implemented (this documentation set) |
+| Application code (web, API, shared, processor) | Not started |
+| Infrastructure (Terraform) | Not started; no cloud resources provisioned |
+| CI/CD workflows | Not started |
+| Tests | None written; no test results exist |
+| Deployments | None |
+
+No commits have been made yet, and no remote GitHub repository exists.
+
+## Licence and audio content
+
+No licence has been chosen yet. The application is intended for personal use with audio the user has the right to use. See [SECURITY.md](SECURITY.md#audio-copyright-and-personal-use).

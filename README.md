@@ -84,6 +84,9 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 - [ADR 0002 — Local AI processing](docs/architecture/adr/0002-local-ai-processing.md)
 - [ADR 0003 — Monorepo](docs/architecture/adr/0003-monorepo.md)
 - [ADR 0004 — Environment isolation](docs/architecture/adr/0004-environment-isolation.md)
+- [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](docs/architecture/adr/0005-ci-quality-gate.md)
+
+CI and branch governance are documented in [docs/architecture/ci-governance.md](docs/architecture/ci-governance.md), with fixes for common failures in the [CI troubleshooting runbook](docs/runbooks/ci-troubleshooting.md).
 
 ## Repository structure
 
@@ -99,10 +102,11 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 ├── infrastructure/
 │   └── terraform/           # Cloudflare infrastructure as code (planned)
 ├── .github/
-│   └── workflows/           # GitHub Actions CI/CD (planned)
+│   ├── scripts/             # CI helper scripts (repository validation)
+│   └── workflows/           # GitHub Actions: CI validation implemented; deployment planned
 ├── docs/
-│   ├── architecture/        # Architecture overview and ADRs
-│   └── runbooks/            # Operational runbooks (planned)
+│   ├── architecture/        # Architecture overview, CI governance and ADRs
+│   └── runbooks/            # Operational runbooks (CI troubleshooting; others planned)
 ├── data/                    # Local-only audio and transcripts — git-ignored
 │   ├── audio/
 │   └── transcripts/
@@ -129,7 +133,7 @@ Phases are sequential targets, not commitments to dates.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
-| 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | Planned |
+| 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | In progress: repository CI and branch governance implemented; application tooling planned |
 | 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Planned |
 | 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Planned |
 | 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Planned |
@@ -158,11 +162,13 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | Project documentation and ADRs | Implemented (this documentation set) |
 | Application code (web, API, shared, processor) | Not started |
 | Infrastructure (Terraform) | Not started; no cloud resources provisioned |
-| CI/CD workflows | Not started |
-| Tests | None written; no test results exist |
+| CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
+| Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
+| Application build, test and deployment workflows | Not started |
+| Tests | No application tests written |
 | Deployments | None |
 
-No commits have been made yet, and no remote GitHub repository exists.
+The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.
 
 ## Licence and audio content
 

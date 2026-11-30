@@ -240,3 +240,9 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md)
 - [ADR 0003 — Monorepo](adr/0003-monorepo.md)
 - [ADR 0004 — Environment isolation](adr/0004-environment-isolation.md)
+- [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](adr/0005-ci-quality-gate.md)
+
+## Related documentation
+
+- [CI architecture and repository governance](ci-governance.md): the implemented CI pipeline, branch ruleset and security controls.
+- [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md)

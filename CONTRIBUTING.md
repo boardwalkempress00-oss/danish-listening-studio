@@ -2,11 +2,11 @@
 
 This document defines how changes are made. It complements [CLAUDE.md](CLAUDE.md), which contains the same rules in a form aimed at AI-assisted development. If the two ever conflict, raise it and fix the documents; do not silently pick one.
 
-> Most of the automation described here (CI workflows, environments, deployment) is **planned** and does not exist yet. The rules apply from the moment the corresponding tooling is introduced.
+> Repository CI validation and `main` branch governance are implemented; see [CI architecture and repository governance](docs/architecture/ci-governance.md). Application build, test and deployment automation and environments are **planned** and do not exist yet. Those rules apply from the moment the corresponding tooling is introduced.
 
 ## GitHub Flow
 
-1. `main` is always releasable and protected (planned branch protection: no direct pushes, required status checks, required pull request).
+1. `main` is always releasable and protected by the `Protect main` ruleset: pull request required, no direct or force pushes, no deletion, required `CI Quality Gate` check with the branch up to date, and squash merge only.
 2. Create a short-lived feature branch from the latest `main`.
 3. Make small, focused commits.
 4. Open a pull request early; keep it scoped to one task.
@@ -88,6 +88,8 @@ Authors respond to every comment. A pull request is merged only when all review 
 
 ## Automated quality gates (planned)
 
+**Currently enforced:** every pull request to `main` runs actionlint, markdownlint-cli2, Gitleaks (full history) and repository structure validation in parallel. The single required check, `CI Quality Gate`, passes only if all of them succeed. See [CI architecture and repository governance](docs/architecture/ci-governance.md), [ADR 0005](docs/architecture/adr/0005-ci-quality-gate.md) and the [CI troubleshooting runbook](docs/runbooks/ci-troubleshooting.md). Pull requests are squash-merged with the pull request title as the commit subject, so **pull request titles must follow Conventional Commits**.
+
 The following checks are planned to run in GitHub Actions on every pull request and before every deployment. A failing gate blocks merge and deployment.
 
 | Gate | Scope |
@@ -98,7 +100,7 @@ The following checks are planned to run in GitHub Actions on every pull request 
 | End-to-end tests | Playwright (critical user flows) |
 | Build | Web and API builds succeed |
 | Dependency vulnerability scan | Lockfile-based scanning (tooling to be selected) |
-| Secret scanning | Repository secret detection (tooling to be selected) |
+| Secret scanning | Gitleaks in CI (implemented) plus GitHub secret scanning and push protection (enabled) |
 | Terraform checks | `terraform fmt -check`, `terraform validate`, plan review |
 
 ## Dependency management

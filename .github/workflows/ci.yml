@@ -1,0 +1,172 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+# Read-only token by default. No job requests additional permissions.
+permissions:
+  contents: read
+
+# Cancel superseded pull request runs for the same workflow and Git ref.
+# Runs on main (push or manual dispatch) are never cancelled, so every main commit gets a result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  workflow-validation:
+    name: Workflow validation (actionlint)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: "1.7.12"
+      # SHA-256 of actionlint_1.7.12_linux_amd64.tar.gz from the release checksums file.
+      ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install actionlint (pinned, checksum-verified)
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          url="https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          install_dir="${RUNNER_TEMP}/actionlint"
+          mkdir -p "${install_dir}"
+          curl --fail --silent --show-error --location --retry 3 --output "${RUNNER_TEMP}/${archive}" "${url}"
+          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" --directory "${install_dir}" actionlint
+          echo "${install_dir}" >> "${GITHUB_PATH}"
+
+      - name: Verify shellcheck is available
+        # actionlint silently skips shell script checks when shellcheck is missing; fail loudly instead.
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            echo "::error::shellcheck is not available on this runner; actionlint would skip shell script checks."
+            exit 1
+          fi
+          shellcheck --version
+
+      - name: Run actionlint
+        # actionlint runs shellcheck on `run:` scripts.
+        run: |
+          actionlint -version
+          actionlint -color
+
+  markdown-lint:
+    name: Markdown lint (markdownlint-cli2)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run markdownlint-cli2
+        # v25.1.0 bundles markdownlint-cli2 0.24.2. Rules: .markdownlint-cli2.jsonc
+        uses: DavidAnson/markdownlint-cli2-action@3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7 # v25.1.0
+        with:
+          globs: "**/*.md"
+
+  secret-scanning:
+    name: Secret scanning (Gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      # SHA-256 of gitleaks_8.30.1_linux_x64.tar.gz from the release checksums file.
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - name: Check out repository (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Gitleaks (pinned, checksum-verified)
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
+          install_dir="${RUNNER_TEMP}/gitleaks"
+          mkdir -p "${install_dir}"
+          curl --fail --silent --show-error --location --retry 3 --output "${RUNNER_TEMP}/${archive}" "${url}"
+          echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/${archive}" | sha256sum --check --strict
+          tar --extract --gzip --file "${RUNNER_TEMP}/${archive}" --directory "${install_dir}" gitleaks
+          echo "${install_dir}" >> "${GITHUB_PATH}"
+
+      - name: Scan full Git history
+        # Default Gitleaks rules; findings are redacted in logs. Non-zero exit on any leak.
+        run: |
+          gitleaks version
+          gitleaks git --redact --verbose --no-banner --exit-code 1 .
+
+  repository-validation:
+    name: Repository validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate monorepo structure and documentation
+        run: bash .github/scripts/validate-repository.sh
+
+  ci-quality-gate:
+    # Stable required status check for branch protection.
+    name: CI Quality Gate
+    # Runs when dependencies succeed, fail or are skipped; not when the workflow run is cancelled.
+    if: ${{ !cancelled() }}
+    needs:
+      - workflow-validation
+      - markdown-lint
+      - secret-scanning
+      - repository-validation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every dependency to succeed
+        # Evaluates every job listed in `needs` dynamically. Fails closed on empty or malformed data.
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${NEEDS_JSON//[[:space:]]/}" ]]; then
+            echo "::error::Dependency results are empty."
+            exit 1
+          fi
+
+          if ! jq --exit-status '
+              type == "object"
+              and length > 0
+              and all(.[]; type == "object" and (.result | type == "string"))
+            ' <<< "${NEEDS_JSON}" > /dev/null 2>&1; then
+            echo "::error::Dependency results are malformed or missing a result."
+            exit 1
+          fi
+
+          jq --raw-output 'to_entries[] | "\(.key)\t\(.value.result)"' <<< "${NEEDS_JSON}"
+
+          failed="$(jq --raw-output 'to_entries[] | select(.value.result != "success") | "\(.key) (\(.value.result))"' <<< "${NEEDS_JSON}")"
+          if [[ -n "${failed}" ]]; then
+            while IFS= read -r job; do
+              echo "::error::Required job did not succeed: ${job}"
+            done <<< "${failed}"
+            exit 1
+          fi
+
+          echo "All required jobs succeeded."

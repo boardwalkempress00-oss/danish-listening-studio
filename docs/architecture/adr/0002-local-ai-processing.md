@@ -23,7 +23,7 @@ Model choices and sizes will be selected based on measured quality and speed on 
 ## Alternatives considered
 
 | Alternative | Reason not chosen |
-|---|---|
+| --- | --- |
 | Cloud speech-to-text and translation APIs | Ongoing per-use cost; audio leaves the owner's control; vendor dependency |
 | Cloudflare Workers AI | Possible billable usage beyond free allowances; audio processed by a third party; model choice and word-timestamp support constrained by the platform |
 | Browser-side (WebAssembly/WebGPU) models | Too slow and memory-intensive on iPhone for long audio; battery cost |

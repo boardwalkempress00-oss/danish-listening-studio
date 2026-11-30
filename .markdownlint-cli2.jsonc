@@ -1,0 +1,12 @@
+// markdownlint-cli2 configuration.
+// Used by the `markdown-lint` CI job and by local runs of markdownlint-cli2.
+{
+  "config": {
+    // All default rules stay enabled except MD013 (line length):
+    // prose paragraphs and tables are intentionally not hard-wrapped.
+    "default": true,
+    "MD013": false
+  },
+  // Skip files ignored by .gitignore (dependencies, build output, local data).
+  "gitignore": true
+}

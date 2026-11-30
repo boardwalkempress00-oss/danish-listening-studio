@@ -23,7 +23,7 @@ Free-tier allowances are the design target. Paid plans or features require expli
 ## Alternatives considered
 
 | Alternative | Reason not chosen |
-|---|---|
+| --- | --- |
 | AWS (Lambda, API Gateway, DynamoDB/RDS, S3, Cognito) | More services and IAM complexity for a single-user app; cost controls harder to reason about; data transfer costs |
 | Self-hosted VPS or home server | Ongoing patching and availability responsibility; exposing a home network; no managed edge authentication |
 | Firebase / Supabase | Viable, but would split the stack across vendors and add separate authentication models; free tiers have their own limits |

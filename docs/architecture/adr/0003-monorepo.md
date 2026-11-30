@@ -11,7 +11,7 @@ The system consists of a React PWA, a Workers API, shared TypeScript contracts, 
 
 Keep all components in one repository with this layout:
 
-```
+```text
 apps/web/                   React + Vite PWA
 apps/api/                   Workers + Hono API
 packages/shared/            Shared TypeScript types and schemas
@@ -28,7 +28,7 @@ docs/                       Architecture, ADRs, runbooks
 ## Alternatives considered
 
 | Alternative | Reason not chosen |
-|---|---|
+| --- | --- |
 | Separate repositories per component | Contract changes would need coordinated multi-repo pull requests and versioned package releases; too much overhead for one maintainer |
 | Monorepo with a dedicated build orchestrator | Adds an unapproved dependency and complexity not yet justified; can be added later if build times require it |
 | Single application package without workspace separation | Blurs boundaries between frontend, API and shared code; harder to enforce clean architecture |

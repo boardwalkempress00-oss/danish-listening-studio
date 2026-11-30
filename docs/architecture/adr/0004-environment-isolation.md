@@ -26,7 +26,7 @@ The Terraform layout (separate root modules per environment, or a shared module 
 ## Alternatives considered
 
 | Alternative | Reason not chosen |
-|---|---|
+| --- | --- |
 | Single environment | Testing would risk production data; no safe place to validate migrations |
 | DEV and PROD only | No stable pre-production stage for end-to-end testing against deployed services |
 | Separate Cloudflare account per environment | Stronger isolation and separate quotas, but more accounts, tokens and Access configuration to manage; revisit if shared quotas become a problem |

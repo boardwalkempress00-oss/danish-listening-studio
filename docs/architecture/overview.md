@@ -27,7 +27,7 @@ flowchart TB
 ## 2. Component responsibilities
 
 | Component | Location | Responsibilities | Does not |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `tools/audio-processor` | Local workstation (Python) | Validate and normalize audio with FFmpeg; transcribe with Whisper (word timestamps); segment into sentences; translate segments locally; produce a versioned lesson manifest; batch processing; idempotent upload via the API | Access D1 or R2 directly; run in the cloud |
 | `apps/api` | Cloudflare Workers (Hono) | Validate Access JWTs; lesson library CRUD; accept uploads; stream audio from R2 with HTTP range support; serve transcripts; store and merge progress; structured logging | Run AI models; trust unauthenticated traffic |
 | `apps/web` | Cloudflare static hosting (PWA) | Library UI; audio player; transcript highlighting; sentence repeat; playback speed; offline downloads; queue progress updates while offline | Hold Cloudflare credentials; talk to D1/R2 directly |
@@ -151,7 +151,7 @@ Key properties:
 4. **Alignment:** English is aligned at **sentence level** and inherits the start and end times of its Danish sentence. Word-level alignment between languages is out of scope.
 5. **Manifest:** a single versioned JSON document per lesson, validated against a schema in `packages/shared`, roughly:
 
-```
+```text
 lesson
 ├── id, title, durationMs, audio reference
 ├── pipeline version, model identifiers
@@ -221,7 +221,7 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 ## 12. Known technical risks and limitations
 
 | Risk | Impact | Mitigation |
-|---|---|---|
+| --- | --- | --- |
 | Whisper accuracy on Danish varies with audio quality, accents and overlapping speech | Incorrect transcript or word timings | Choose model size by measured quality; store confidence; allow reprocessing |
 | Word timestamp drift | Highlighting slightly out of sync | Sentence-level fallback; tolerance in sync logic |
 | Local translation quality | Awkward or wrong English | Sentence-level context; record model identifier; reprocess when better models are approved |

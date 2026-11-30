@@ -22,7 +22,7 @@ Format: `<type>/<short-kebab-description>`
 `<type>` matches the Conventional Commit types below.
 
 | Example | Use |
-|---|---|
+| --- | --- |
 | `feat/transcript-highlighting` | New functionality |
 | `fix/playback-seek-drift` | Bug fix |
 | `docs/architecture-overview` | Documentation only |
@@ -36,7 +36,7 @@ Rules: lowercase, hyphen-separated, no personal names, no ticket-less vague name
 
 Format:
 
-```
+```text
 <type>(<optional scope>): <imperative summary>
 
 <optional body: what and why>
@@ -50,7 +50,7 @@ Suggested scopes: `web`, `api`, `shared`, `processor`, `infra`, `ci`, `docs`.
 
 Examples:
 
-```
+```text
 feat(processor): add word-level timestamps to Whisper output
 fix(api): return 416 for unsatisfiable range requests
 ci: add type-check job to pull request workflow
@@ -91,7 +91,7 @@ Authors respond to every comment. A pull request is merged only when all review 
 The following checks are planned to run in GitHub Actions on every pull request and before every deployment. A failing gate blocks merge and deployment.
 
 | Gate | Scope |
-|---|---|
+| --- | --- |
 | Formatting and linting | TypeScript and Python |
 | Type-checking | `tsc` in strict mode; Python static type checker (tool to be selected) |
 | Unit and integration tests | Vitest, Pytest |
@@ -113,7 +113,7 @@ The following checks are planned to run in GitHub Actions on every pull request 
 ## Testing requirements
 
 | Level | Tool | Expectation |
-|---|---|---|
+| --- | --- | --- |
 | Unit | Vitest, Pytest | All domain logic and pure functions |
 | Integration | Vitest, Pytest | API routes, D1/R2 adapters, FFmpeg/Whisper/translation adapters |
 | End-to-end | Playwright | Critical flows: sign-in boundary, playback with highlighting, sentence repeat, offline playback, progress sync |
@@ -125,7 +125,7 @@ The following checks are planned to run in GitHub Actions on every pull request 
 ## Deployment promotion (planned)
 
 | Environment | Purpose | Trigger |
-|---|---|---|
+| --- | --- | --- |
 | DEV | Integration of merged changes | Automatic on merge to `main`, after gates pass |
 | TEST | Pre-production verification, end-to-end tests against deployed services | Promotion of a build already verified in DEV |
 | PROD | Personal production use | Promotion of the same build verified in TEST, after **manual approval** |

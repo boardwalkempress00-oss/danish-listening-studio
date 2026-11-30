@@ -8,7 +8,7 @@ A personal, AI-assisted Danish listening-practice application. Import Danish aud
 
 **Vision:** turn any Danish audio the user legitimately owns into an interactive, bilingual listening lesson.
 
-**Objectives**
+### Objectives
 
 - Improve Danish listening comprehension through repeated, synchronized exposure to real speech.
 - Keep audio, transcripts and learning data private to the user.
@@ -21,7 +21,7 @@ A personal, AI-assisted Danish listening-practice application. Import Danish aud
 All requirements are **planned**; none are implemented yet.
 
 | # | Requirement | Status |
-|---|---|---|
+| --- | --- | --- |
 | FR1 | Import Danish audio files | Planned |
 | FR2 | Generate Danish transcripts with word-level timestamps | Planned |
 | FR3 | Generate English translations synchronized to Danish segments | Planned |
@@ -34,7 +34,7 @@ All requirements are **planned**; none are implemented yet.
 ## Technology stack
 
 | Layer | Technology |
-|---|---|
+| --- | --- |
 | Frontend | React, TypeScript, Vite, Progressive Web App (PWA) |
 | Backend API | Cloudflare Workers, Hono |
 | Database | Cloudflare D1 |
@@ -87,7 +87,7 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 
 ## Repository structure
 
-```
+```text
 .
 ├── apps/
 │   ├── web/                 # React + Vite PWA (planned)
@@ -127,7 +127,7 @@ Details: [CONTRIBUTING.md](CONTRIBUTING.md). Security policy: [SECURITY.md](SECU
 Phases are sequential targets, not commitments to dates.
 
 | Phase | Scope | Status |
-|---|---|---|
+| --- | --- | --- |
 | 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
 | 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | Planned |
 | 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Planned |
@@ -152,7 +152,7 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 ## Current project status
 
 | Item | Status |
-|---|---|
+| --- | --- |
 | Engineering instructions (`CLAUDE.md`) | Implemented |
 | Monorepo directory layout and `.gitignore` | Implemented |
 | Project documentation and ADRs | Implemented (this documentation set) |

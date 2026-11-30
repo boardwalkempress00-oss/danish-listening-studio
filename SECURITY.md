@@ -50,7 +50,7 @@ Danish Listening Studio is a personal application that stores private audio, tra
 ## Sensitive data handling
 
 | Data | Classification | Handling |
-|---|---|---|
+| --- | --- | --- |
 | Source audio | Private; may be copyrighted | Local `data/audio/` (git-ignored) and private R2 only |
 | Transcripts and translations | Private derivative content | Local `data/transcripts/` (git-ignored) and private R2 only |
 | Learning progress | Personal data | D1 only, per environment |

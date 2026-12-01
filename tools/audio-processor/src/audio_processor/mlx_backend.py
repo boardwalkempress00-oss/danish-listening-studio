@@ -35,7 +35,7 @@ from audio_processor.errors import (
     TranscriptionOutputError,
 )
 from audio_processor.models import TARGET_CHANNELS, TARGET_SAMPLE_RATE
-from audio_processor.transcription import BackendTranscription, TranscriptionOptions
+from audio_processor.transcript import BackendTranscription, TranscriptionOptions
 
 #: Multilingual Whisper Small converted to MLX (float16, ~481 MB ``weights.npz``).
 DEFAULT_MODEL_REPO = "mlx-community/whisper-small-mlx"
@@ -239,7 +239,15 @@ def _to_backend_transcription(raw: Any) -> BackendTranscription:
         return BackendTranscription.model_validate(
             {"language": raw["language"], "text": raw["text"].strip(), "segments": segments}
         )
-    except (KeyError, TypeError, AttributeError, ValidationError) as error:
+    except ValidationError as error:
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in item['loc'])}: {item['msg']}"
+            for item in error.errors()[:5]
+        )
+        raise TranscriptionOutputError(
+            f"MLX Whisper returned an unexpected result structure (ValidationError: {problems})."
+        ) from error
+    except (KeyError, TypeError, AttributeError) as error:
         raise TranscriptionOutputError(
             f"MLX Whisper returned an unexpected result structure ({type(error).__name__})."
         ) from error

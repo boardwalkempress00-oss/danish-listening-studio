@@ -2,7 +2,7 @@
 
 This document describes the local speech recognition engine in `tools/audio-processor`: its architecture, model handling, the results of the first real inference (Step 3.3B) and the review findings (Step 3.3C).
 
-> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation, the public transcript schema and a transcription CLI are planned (see [Planned improvements](#11-planned-improvements)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
+> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)). The public transcript schema and a transcription CLI are planned (see [Planned improvements](#12-planned-improvements)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
 
 ## Evidence labels
 
@@ -21,19 +21,22 @@ flowchart LR
     preprocess["preprocess_audio()<br/>FFmpeg to mono 16 kHz PCM WAV<br/>in a private temporary directory"]
     backend["TranscriptionBackend.transcribe()<br/>e.g. MlxWhisperBackend"]
     validate["Typed validation<br/>Pydantic models,<br/>language check"]
-    result["TranscriptionResult<br/>internal model"]
+    timestamps["Timestamp layer<br/>validate, normalize,<br/>re-validate"]
+    result["TranscriptionResult<br/>raw segments, diagnostics,<br/>normalized segments"]
     cleanup["Temporary directory removed<br/>on success and failure"]
 
-    input --> prepare --> preprocess --> backend --> validate --> result
+    input --> prepare --> preprocess --> backend --> validate --> timestamps --> result
     backend --> cleanup
 ```
 
 | Component | Module | Responsibility |
 | --- | --- | --- |
 | `TranscriptionBackend` | `transcription.py` | `typing.Protocol`: `name`, `model_id`, `prepare()`, `transcribe(wav_path, options)` |
-| `TranscriptionOptions` | `transcription.py` | Fixed by type to `language="da"`, `task="transcribe"`, `word_timestamps=True` |
-| `transcribe_audio()` | `transcription.py` | Pipeline: prepare, preprocess, transcribe, wrap and redact errors, check language |
-| `TranscriptionResult` | `transcription.py` | Internal result: segments (timing, text, decoding metrics) and words (text, start, end, probability). **Not** the public transcript schema |
+| `TranscriptionOptions` | `transcript.py` | Fixed by type to `language="da"`, `task="transcribe"`, `word_timestamps=True` |
+| Transcript models | `transcript.py` | `TranscribedWord`, `TranscriptSegment`, `BackendTranscription`, with per-value timestamp invariants |
+| Timestamp layer | `timestamps.py` | `validate_timestamps()`, `normalize_timestamps()`, `TimestampPolicy`, structured issues and actions. No backend dependency |
+| `transcribe_audio()` | `transcription.py` | Pipeline: prepare, preprocess, transcribe, wrap and redact errors, check language, validate and normalize timestamps |
+| `TranscriptionResult` | `transcription.py` | Internal result: raw segments, timestamp analysis, and normalized segments via `playback_segments()`. **Not** the public transcript schema |
 | `MlxWhisperBackend` | `mlx_backend.py` | Adapter for MLX Whisper on Apple Silicon |
 
 Design rules:
@@ -138,7 +141,7 @@ The figures are not additive and must not be summed into a single "memory use" v
 
 - **Word before its segment:** in one segment starting at 24.22 s, the first word starts at **24.06 s, 0.16 s before its segment start**.
 - **Everything else within bounds:** no other timestamps were negative, out of order, overlapping or beyond the audio duration (tolerance 0.5 s). The last word ends at 59.02 s.
-- **Kept as is:** the anomaly is preserved in the result. Normalization and validation rules are planned for Step 3.4.
+- **Handled in Step 3.4A:** the raw result keeps the original value. The normalization layer expands that segment's start from 24.22 s to 24.06 s and records the action (see [section 8](#8-timestamp-validation-and-normalization)).
 
 ### Recognition errors and the absence of a reference transcript
 
@@ -171,9 +174,95 @@ The split of one word into two ("på" + "salén") also creates a false word boun
 
 These fields are therefore window-level diagnostics. They must **not** be interpreted or displayed as independent per-sentence confidence. The public schema (Step 3.5) must either omit them or label them as window-level.
 
-## 8. Step 3.3C review findings
+## 8. Timestamp validation and normalization
 
-No Critical or High findings. No code changes were needed; the findings below are scheduled rather than fixed.
+Implemented in Step 3.4A (`timestamps.py`, `transcript.py`). The layer is backend-independent: it operates on the typed `BackendTranscription` and never imports MLX.
+
+### Two layers of invariants
+
+| Layer | Where | Invariants | Violation |
+| --- | --- | --- | --- |
+| Per-value | `transcript.py` (Pydantic types) | Every timestamp is finite (no NaN, +inf or -inf) and not negative; `end >= start`; word probability and `no_speech_probability` are finite and within [0, 1] | Backend output cannot be parsed: `TranscriptionOutputError` naming each invalid field (for example `segments.0.words.0.end: Input should be a finite number`) |
+| Relational | `timestamps.py` | Ordering, overlaps, word containment in its segment, processed-audio duration, silence and missing words | A structured `TimestampIssue` with code, severity, positions and size. Data is never changed |
+
+Values that violate a per-value invariant (for example NaN) cannot be represented in the typed result, so they are reported through the error message rather than preserved.
+
+### Issue codes and severities
+
+| Code | Severity | Condition | Effect on playback |
+| --- | --- | --- | --- |
+| `no_speech` | info | No segments and no text | Valid silence: an empty, playable transcript |
+| `text_without_segments` | error | Text but no segments | Malformed output: nothing can be synchronized |
+| `segment_out_of_order`, `word_out_of_order` | error | Starts before the previous item's start | Malformed: the playback position cannot be mapped deterministically. Items are never reordered |
+| `segment_overlap`, `word_overlap` | error | Overlaps the previous item by more than the overlap tolerance | Two items would be active at once for a noticeable time |
+| `minor_segment_overlap`, `minor_word_overlap` | warning | Overlap greater than 0 and within the tolerance | Kept unchanged. A player should treat the item that started most recently as active, so the overlap is resolved at render time |
+| `word_outside_segment` | error | A word starts before or ends after its segment | Sentence repetition would cut the word. Normalization may resolve it (below) |
+| `segment_missing_words` | error | Segment text contains letters or digits but there are no words | Word timestamps were requested but are missing. Nothing is fabricated |
+| `non_speech_segment` | warning | No words and no letters or digits in the text (for example `♪` or empty) | Displayable but not highlighted word by word |
+| `zero_duration_word`, `zero_duration_segment` | warning | `end == start` | Kept unchanged. The item is active for an instant; a player may apply a minimum display time when rendering, without changing the data |
+| `beyond_audio_duration` | error | Ends more than the duration tolerance after the processed audio ends | The timing cannot refer to this audio |
+| `minor_beyond_audio_duration` | warning | Ends after the audio, within the tolerance | Kept unchanged. A player reaches the end of the media first |
+
+**Rationale.** An error means a playback invariant is violated and the data cannot be used safely without guessing. A warning means the data is usable with documented player behaviour. Info records a valid state that needs no action. Errors are therefore blocking and warnings are not.
+
+### Normalization policy
+
+`normalize_timestamps()` validates the raw transcription, applies only the permitted change, and validates the result again. The **only** permitted change is to expand a segment's start or end to contain its own words, and only when all of these hold:
+
+1. The word lies outside the segment by at most `boundary_tolerance_seconds`.
+2. The expanded segment would not overlap the previous segment (using its already-normalized end) or the next segment.
+3. The expanded segment would not end after the processed audio.
+
+Every expansion that is considered is recorded as a `NormalizationAction` with `applied`, `reason`, original and proposed values, and the discrepancy. Reasons are `within_boundary_tolerance` when applied, and `exceeds_boundary_tolerance`, `would_overlap_previous_segment`, `would_overlap_next_segment` or `would_exceed_audio_duration` when declined.
+
+Guarantees:
+
+- **Word timestamps are preferred.** They are never changed, because they drive highlighting and are the more precise signal; segment boundaries adapt to them.
+- **Never silently modified:** nothing is clamped, reordered, discarded or invented. Warnings stay in the data.
+- **The input is not mutated.** The models are immutable and the normalized result is a new object.
+- **Deterministic and idempotent:** normalizing a normalized result records no actions (**verified** by tests).
+- **Fail closed for playback:** if any error remains after normalization, no normalized result is produced.
+
+### Tolerances
+
+| `TimestampPolicy` field | Default | Justification |
+| --- | --- | --- |
+| `boundary_tolerance_seconds` | 0.25 s | Covers small alignment differences between Whisper's segment and word timing (the real case was 0.16 s) while staying below the length of a short word |
+| `duration_tolerance_seconds` | 0.5 s | Whisper aligns to padded 30 s windows; a small overshoot does not affect playback |
+| `overlap_tolerance_seconds` | 0.05 s | 2.5 × Whisper's 0.02 s timestamp resolution: about one frame of a highlight animation, imperceptible to a learner |
+
+All tolerances must be finite and non-negative, and are configurable per call (`transcribe_audio(..., timestamp_policy=...)`). The defaults are initial values based on one real sample and should be reviewed after Step 3.9.
+
+### Raw versus normalized results
+
+| Accessor | Content |
+| --- | --- |
+| `result.segments`, `result.words` | Raw AI-generated output, unchanged, for diagnostics |
+| `result.timestamps.raw_report` | Issues found in the raw output |
+| `result.timestamps.actions` | Every applied and declined normalization action |
+| `result.timestamps.normalized_report` | Issues remaining after normalization (warnings only, or errors) |
+| `result.timestamps.status` | `valid`, `valid_with_warnings`, `no_speech` or `invalid` |
+| `result.normalized_segments` | Normalized segments, or `None` if errors remain |
+| `result.playback_segments()` | Normalized segments for synchronized playback; raises `TimestampValidationError` if errors remain |
+
+`transcribe_audio()` does not raise for timestamp errors, so the raw output and diagnostics are always available. Code that drives playback must use `playback_segments()`, which refuses unusable timestamps. Timestamps are validated against the duration of the **processed** 16 kHz audio, which is what the model received.
+
+### Real inference result (Step 3.4A, measured)
+
+The same pinned model and the same 59.536 s sample were run again through the full pipeline, with the network blocked and `HF_HUB_OFFLINE` unset:
+
+| Check | Result |
+| --- | --- |
+| Raw report | One error: `word_outside_segment`, segment 3, word 0, 0.160 s |
+| Normalization | One applied action: `expand_segment_start` on segment 3, 24.22 s → 24.06 s |
+| Normalized report | No issues; status `valid` |
+| Other segments | Boundaries unchanged |
+| Text, word timestamps, word probabilities, window metrics | Identical to the raw output and to Step 3.3B |
+| Safety | Zero network attempts; audio and model cache unchanged; temporary files removed |
+
+## 9. Step 3.3C review findings
+
+No Critical or High findings. No code changes were needed in Step 3.3C; the findings below were scheduled rather than fixed. L1–L3 were resolved in Step 3.4A.
 
 | ID | Severity | Finding | Evidence | Planned handling |
 | --- | --- | --- | --- | --- |
@@ -181,16 +270,16 @@ No Critical or High findings. No code changes were needed; the findings below ar
 | M2 | Medium | Decoding-window metrics are stored per segment and can be mistaken for sentence confidence | Measured in Step 3.3B | Omit or relabel in the public schema (Step 3.5) |
 | M3 | Medium | Weights are hash-verified at download but not at load time | Design review | Optional integrity check against the pinned SHA-256 (Step 3.9 or later) |
 | M4 | Medium | MLX keeps about 2.1 GiB of freed GPU buffers cached; long batches may hold large amounts of unified memory | Measured | Measure and set an MLX cache limit if needed (Step 3.9) |
-| L1 | Low | A non-finite end time (`inf`) passes validation; `NaN` is rejected | Verified | Timestamp validation (Step 3.4) |
-| L2 | Low | Segments without words are accepted even though word timestamps are requested | Verified | Timestamp validation (Step 3.4) |
-| L3 | Low | Words outside their segment's time range are not detected (observed once in real output) | Measured | Timestamp validation (Step 3.4) |
+| L1 | Low | A non-finite end time (`inf`) passes validation; `NaN` is rejected | Verified | **Resolved (Step 3.4A):** timestamps and probabilities must be finite (type invariant) |
+| L2 | Low | Segments without words are accepted even though word timestamps are requested | Verified | **Resolved (Step 3.4A):** `segment_missing_words` error for speech text, `non_speech_segment` warning otherwise |
+| L3 | Low | Words outside their segment's time range are not detected (observed once in real output) | Measured | **Resolved (Step 3.4A):** `word_outside_segment` error, normalized within tolerance; the real case is handled |
 | L4 | Low | An optional import that fails with something other than `ImportError` (for example a broken native library) is not wrapped in `BackendUnavailableError`, so a raw exception reaches the caller | Verified with a simulated broken module | Wrap in the transcription CLI (Step 3.6) |
 | L5 | Low | A `revision` passed together with a local model directory is ignored without a warning | Design review | Reject or warn (Step 3.6) |
 | L6 | Low | The suggested download command always names `weights.npz`, which is wrong for custom models that only provide `weights.safetensors` | Design review | Adjust with the CLI (Step 3.6) |
 
 Verified as correct: offline-only loading during inference, use of the pinned revision when no local override exists, preservation of the original audio, removal of temporary audio on success and failure, rejection of malformed backend output, redaction of local paths from errors, and base-package isolation from optional dependencies.
 
-## 9. Security and privacy summary
+## 10. Security and privacy summary
 
 - **Local only:** all processing is local. No audio, transcript or metadata is uploaded; no paid AI APIs; no cloud resources.
 - **Network:** only the explicit, user-initiated model download.
@@ -198,19 +287,24 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 - **Paths:** error messages and model identifiers contain file names, not full local paths.
 - **Private data stays out of Git:** audio and diagnostic transcripts live in git-ignored `data/`, and model weights in the user's Hugging Face cache outside the repository.
 
-## 10. Limitations
+## 11. Limitations
 
 - **One short sample:** results come from one 59.5 s clean, read-speech sample. Conversational speech, noise, multiple speakers and long recordings are untested.
 - **No accuracy measurement:** no reference transcripts, no word error rate.
 - **Whole-file memory use:** the entire preprocessed file is held in memory as float32 (about 230 MB per hour of audio, an estimate), and nothing is chunked or streamed.
 - **Upstream package:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which is not used during transcription.
 - **Linux:** transcription is unavailable on Linux. CI does not yet run the Python test suite (Step 3.8).
+- **Tolerances from one sample:** the timestamp tolerances are initial values informed by one real sample; the overlap tolerance has not been observed in real output at all.
+- **Structural checks only:** timestamp validation checks structure (ordering, containment, duration), not whether a word was actually spoken at that time. A misrecognised word with plausible timing passes.
+- **Text not checked against words:** segment text is not compared with its words; for example, a word split into two keeps both timings.
+- **No partial normalized result:** any remaining error withholds the whole normalized result, even if only one segment is affected.
+- **Simple speech heuristic:** the speech/non-speech distinction for segments without words checks only for letters or digits.
 
-## 11. Planned improvements
+## 12. Planned improvements
 
 | Step | Work |
 | --- | --- |
-| 3.4 | Timestamp normalization and validation rules (L1–L3), with anomalies reported, not silently corrected |
+| 3.4 | Done in Step 3.4A: timestamp validation and normalization (L1–L3) |
 | 3.5 | Public transcript JSON schema (M2) |
 | 3.6 | Production transcription CLI (M1, L4–L6) |
 | 3.8 | Linux CI validation of the Python package |

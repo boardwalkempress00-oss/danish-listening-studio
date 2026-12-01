@@ -17,9 +17,11 @@ from audio_processor.errors import (
     InputFileError,
     InvalidAudioError,
     ModelNotAvailableError,
+    TimestampValidationError,
     TranscriptionOutputError,
 )
 from audio_processor.mlx_backend import MlxWhisperBackend
+from audio_processor.timestamps import TimestampPolicy, TimestampStatus
 from audio_processor.transcription import (
     BackendTranscription,
     TranscribedWord,
@@ -250,3 +252,73 @@ def test_invalid_audio_is_reported_and_cleaned_up(tmp_path: Path) -> None:
 
     assert backend.calls == []
     assert list(work_dir.iterdir()) == []
+
+
+# --- Timestamp validation integration --------------------------------------------------------
+
+
+@requires_ffmpeg
+def test_result_carries_timestamp_analysis_for_playback(make_audio: AudioFactory) -> None:
+    result = transcribe_audio(make_audio("input.wav", "wav"), FakeBackend())
+
+    assert result.audio_duration_seconds == pytest.approx(2.0, abs=0.05)
+    assert result.timestamps.audio_duration_seconds == result.audio_duration_seconds
+    assert result.timestamps.status is TimestampStatus.VALID
+    assert result.playback_segments() == result.segments
+    assert result.normalized_segments == result.segments
+
+
+@requires_ffmpeg
+def test_minor_boundary_discrepancy_is_normalized_and_raw_is_kept(
+    make_audio: AudioFactory,
+) -> None:
+    shifted = MOCK_TRANSCRIPTION.model_copy(
+        update={
+            "segments": (
+                MOCK_TRANSCRIPTION.segments[0],
+                MOCK_TRANSCRIPTION.segments[1].model_copy(update={"start": 1.2}),
+            )
+        }
+    )
+
+    result = transcribe_audio(make_audio("input.flac", "flac"), FakeBackend(result=shifted))
+
+    assert result.segments[1].start == 1.2  # raw, as produced by the backend
+    assert result.playback_segments()[1].start == 1.1  # expanded to include its first word
+    [action] = result.timestamps.actions
+    assert action.applied
+    assert action.discrepancy_seconds == pytest.approx(0.1)
+    assert [w.probability for w in result.words] == [
+        w.probability for s in result.playback_segments() for w in s.words
+    ]
+
+
+@requires_ffmpeg
+def test_invalid_timestamps_keep_raw_result_but_block_playback(make_audio: AudioFactory) -> None:
+    broken = MOCK_TRANSCRIPTION.model_copy(
+        update={
+            "segments": (
+                MOCK_TRANSCRIPTION.segments[1],  # out of order
+                MOCK_TRANSCRIPTION.segments[0],
+            )
+        }
+    )
+
+    result = transcribe_audio(make_audio("input.mp3", "mp3"), FakeBackend(result=broken))
+
+    assert result.timestamps.status is TimestampStatus.INVALID
+    assert result.normalized_segments is None
+    assert result.segments == broken.segments
+    with pytest.raises(TimestampValidationError, match="not usable for synchronized playback"):
+        result.playback_segments()
+
+
+@requires_ffmpeg
+def test_timestamp_policy_is_passed_through(make_audio: AudioFactory) -> None:
+    policy = TimestampPolicy(boundary_tolerance_seconds=0.0)
+
+    result = transcribe_audio(
+        make_audio("input.wav", "wav"), FakeBackend(), timestamp_policy=policy
+    )
+
+    assert result.timestamps.policy == policy

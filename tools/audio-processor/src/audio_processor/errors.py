@@ -75,3 +75,11 @@ class InferenceError(TranscriptionError):
 
 class TranscriptionOutputError(TranscriptionError):
     """The backend returned output that does not match the expected structure."""
+
+
+class TimestampValidationError(TranscriptionError):
+    """Timestamps violate playback invariants and could not be normalized.
+
+    The raw result and its diagnostics remain available; only the normalized result
+    intended for synchronized playback is withheld.
+    """

@@ -157,11 +157,31 @@ from audio_processor.mlx_backend import MlxWhisperBackend
 from audio_processor.transcription import transcribe_audio
 
 result = transcribe_audio(Path("episode.mp3"), MlxWhisperBackend())
-for word in result.words:
-    print(f"{word.start:6.2f}-{word.end:6.2f} {word.text}")
+print(result.timestamps.status)  # valid, valid_with_warnings, no_speech or invalid
+for segment in result.playback_segments():  # raises TimestampValidationError if unusable
+    for word in segment.words:
+        print(f"{word.start:6.2f}-{word.end:6.2f} {word.text}")
 ```
 
 There is no CLI command for transcription yet.
+
+### Timestamp validation and normalization
+
+Every transcription is checked by a backend-independent timestamp layer (`audio_processor.timestamps`) before it is returned. The full policy is in [Transcription engine, section 8](../../docs/architecture/transcription-engine.md#8-timestamp-validation-and-normalization).
+
+- **Invariants:**
+  - Every timestamp and probability must be finite. Timestamps must not be negative; `end >= start`; probabilities must be in [0, 1]. Backend output that breaks these is rejected as `TranscriptionOutputError`.
+  - Segments and words must be in order, without significant overlap, inside the processed audio duration, and every word must lie inside its segment.
+- **Errors versus warnings:**
+  - Errors violate a playback invariant: out-of-order items, overlaps above tolerance, a word outside its segment, a speech segment without words, text without segments, or a timestamp well beyond the audio. If any remain after normalization, `result.playback_segments()` raises `TimestampValidationError` and `result.normalized_segments` is `None`.
+  - Warnings are usable as-is with documented player behaviour: minor overlaps, zero-duration words or segments, non-speech segments, a small overshoot of the audio end.
+- **Silence:** an empty transcript with no text is valid silence (`no_speech`). Text without timed segments, or a speech segment without words, is malformed. Missing words or timestamps are never invented.
+- **Normalization:** the only change ever made is expanding a segment boundary to include one of its own words that lies outside it by at most 0.25 s, when that creates no new overlap and stays within the audio. Word timestamps are never changed; nothing is clamped, reordered or dropped. Every applied or declined action is recorded in `result.timestamps.actions`.
+- **Raw versus normalized:**
+  - `result.segments` is the unchanged raw output, kept for diagnostics.
+  - `result.timestamps` holds the raw report, the actions and the normalized report.
+  - `result.playback_segments()` returns the normalized segments.
+- **Tolerances** (`TimestampPolicy`, configurable via `transcribe_audio(..., timestamp_policy=...)`): boundary 0.25 s, audio duration 0.5 s, overlap 0.05 s.
 
 ### Supported platforms
 
@@ -222,7 +242,8 @@ After the one-time model download, transcription works fully offline. Setting `H
 | `ModelNotAvailableError: ... has no config.json / weights file / invalid config.json` | Incomplete or corrupted model directory | Delete the cached model and download it again |
 | `ModelNotAvailableError: ... is English-only` | A `.en` model was configured | Use a multilingual model |
 | `InferenceError` | MLX Whisper failed, for example due to insufficient memory | Close other memory-heavy apps; retry; report if it persists |
-| `TranscriptionOutputError` | The backend returned an unexpected structure or language | Check the installed `mlx-whisper` version matches `uv.lock` |
+| `TranscriptionOutputError` | The backend returned an unexpected structure or language, or a non-finite or negative timestamp (the message names the field) | Check the installed `mlx-whisper` version matches `uv.lock`; report the named field |
+| `TimestampValidationError` (from `playback_segments()`) | Timestamps violate playback invariants that normalization may not fix | Inspect `result.timestamps.normalized_report.errors` and `result.timestamps.actions`; the raw output stays in `result.segments` |
 
 ### Known limitations
 
@@ -230,6 +251,7 @@ After the one-time model download, transcription works fully offline. Setting `H
 - **Window-level metrics:** `avg_logprob`, `no_speech_probability` and `compression_ratio` are per 30-second decoding window and repeat across segments; they are not per-sentence confidence. Word `probability` is model confidence, not accuracy.
 - **Whole-file processing:** the entire preprocessed file is loaded into memory as float32 samples (about 230 MB per hour of audio, plus short-lived conversion copies and the model itself), and nothing is streamed or chunked.
 - **Machine-generated timing:** word timestamps come from Whisper's alignment and can be imprecise; `probability` values are model confidences, not accuracy guarantees.
+- **Timestamp tolerances:** the defaults are initial values based on one real sample. Validation checks timing structure, not whether a word was actually spoken at that time.
 - **Fixed options:** decoding settings such as temperature fallback and beam size use MLX Whisper's defaults and are not configurable yet.
 - **Large dependency set:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which makes the extra large.
 
@@ -299,7 +321,9 @@ tools/audio-processor/
 │   ├── ffmpeg.py          # safe FFmpeg/FFprobe invocation, path redaction
 │   ├── models.py          # Pydantic metadata models
 │   ├── preprocessing.py   # probe_audio(), preprocess_audio()
-│   ├── transcription.py   # backend protocol, options, result models, transcribe_audio()
+│   ├── transcript.py      # transcript models with per-value timestamp invariants
+│   ├── timestamps.py      # timestamp validation and normalization (backend-independent)
+│   ├── transcription.py   # backend protocol, result model, transcribe_audio()
 │   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon)
 │   └── py.typed           # PEP 561 typing marker
 └── tests/
@@ -310,6 +334,7 @@ tools/audio-processor/
     ├── test_mlx_backend.py               # MLX adapter with fake modules
     ├── test_preprocessing_failures.py    # mocked subprocess failure scenarios
     ├── test_preprocessing_integration.py # real FFmpeg with synthetic audio
+    ├── test_timestamps.py                # timestamp validation and normalization
     └── test_transcription.py             # engine with a mocked backend
 ```
 

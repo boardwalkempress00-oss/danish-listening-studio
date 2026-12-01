@@ -2,7 +2,7 @@
 
 Local Python pipeline for Danish Listening Studio. It normalizes Danish audio with FFmpeg and, in later steps, will transcribe it with word-level timestamps, translate sentences to English and upload the results through the Workers API. See [ADR 0002](../../docs/architecture/adr/0002-local-ai-processing.md) and the [architecture overview](../../docs/architecture/overview.md).
 
-> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated and has been validated with one short real Danish recording. **No model is bundled**: it must be downloaded explicitly, and accuracy has not yet been measured against reference transcripts. Results can be exported to the versioned public transcript JSON format. There is no transcription CLI yet. Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
+> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated and has been validated with one short real Danish recording. **No model is bundled**: it must be downloaded explicitly, and accuracy has not yet been measured against reference transcripts. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
 
 | Item | Value |
 | --- | --- |
@@ -70,13 +70,45 @@ uv run --locked audio-processor preprocess "../../data/audio/episode 01.mp3" \
 Converted episode 01.mp3 -> ../../data/audio/episode 01.16k.wav (16000 Hz, 1 channel, pcm_s16le, 2.000 s)
 ```
 
+### Transcribe and validate
+
+Transcription needs Apple Silicon, the `mlx` extra and a downloaded model (see [Transcription](#transcription)):
+
+```bash
+uv run --locked --extra mlx audio-processor transcribe "../../data/audio/episode 01.mp3" \
+  --output "../../data/transcripts/episode 01.json"
+uv run --locked --extra mlx audio-processor transcribe episode.wav -o episode.json --json --quiet
+uv run --locked audio-processor validate "../../data/transcripts/episode 01.json"
+```
+
+```text
+Transcribed episode 01.mp3 -> episode 01.json
+  Schema version:   1.0.0
+  Transcript ID:    2deb9787-1339-568e-9343-dcc21a2f5778
+  Segments / words: 8 / 123
+  Audio duration:   59.536 s
+  Timestamps:       valid (1 boundary adjustment(s), 0 warning(s))
+  Model:            mlx-whisper, mlx-community/whisper-small-mlx @ 45f3915923c7
+  Processing time:  4.54 s
+Word probabilities are model confidence, not measured accuracy.
+```
+
+- **`transcribe`:**
+  - Options: `--model owner/name`, `--model-revision REV`, `--model-path DIR` (exclusive with the other two), `--transcript-id UUID`, `--backend mlx-whisper`, `--quiet` and `--json`.
+  - Output: the output file is published atomically and never overwritten.
+  - `--json`: stdout carries exactly one JSON summary; progress and errors go to stderr.
+- **`validate`:** checks a transcript with the Python contract implementation, including timestamp relationships. The contract tests keep that implementation consistent with the canonical JSON Schema.
+
+Full option reference, summary format and troubleshooting: [Audio processor CLI runbook](../../docs/runbooks/audio-processor-cli.md).
+
 ### Exit codes
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Success |
-| `1` | Processing error (message printed to stderr as `Error: ...`) |
-| `2` | Invalid command-line usage, or no command given (help is shown) |
+| `1` | Processing or validation error (message printed to stderr as `Error: ...`) |
+| `2` | Invalid command-line usage (including incompatible model options), or no command given (help is shown) |
+| `130` | `transcribe` interrupted with Ctrl-C; temporary files removed, nothing published |
 
 ### Python interface
 
@@ -163,7 +195,7 @@ for segment in result.playback_segments():  # raises TimestampValidationError if
         print(f"{word.start:6.2f}-{word.end:6.2f} {word.text}")
 ```
 
-There is no CLI command for transcription yet.
+From the command line, use `audio-processor transcribe` (above).
 
 ### Timestamp validation and normalization
 
@@ -224,10 +256,12 @@ The extra pins `mlx-whisper>=0.4.3,<0.5`, plus `huggingface-hub` and `numpy`, al
 | Revision | `45f3915923c7a79a5a5b5a7d909d39aeb0e5630e` (pinned commit) |
 | Files used | `config.json` (266 bytes) and `weights.npz` (481,307,592 bytes, about 459 MiB) |
 
-Configure another model with `MlxWhisperBackend(model=..., revision=...)`:
+Model selection uses two explicit, mutually exclusive modes (CLI options in brackets):
 
-- **`model`** is either a local directory containing `config.json` and `weights.safetensors` or `weights.npz`, or a Hugging Face repository ID (`owner/name`) that is already in the local cache.
-- **`revision`** defaults to the pinned commit for the default model, and to the cached `main` for other repositories.
+- **Repository mode:** `MlxWhisperBackend(model="owner/name", revision=...)` (`--model`, `--model-revision`).
+  - The ID is resolved only from the local Hugging Face cache; a local directory with the same name is never used instead.
+  - `revision` defaults to the pinned commit for the default model, and to the cached `main` for other repositories. For `main`, the resolved commit is recorded in the transcript.
+- **Local mode:** `MlxWhisperBackend(model_path=Path(...))` (`--model-path`). The directory must contain `config.json` and `weights.safetensors` or `weights.npz`. Combining it with `model` or `revision` is rejected (`BackendConfigurationError`, CLI exit code 2), never ignored.
 - **English-only models** (`.en`, `n_vocab` 51864) are rejected because Danish needs a multilingual model.
 - **No fallback:** if the requested model is unavailable, `ModelNotAvailableError` is raised; another model is never used instead.
 
@@ -342,12 +376,18 @@ tools/audio-processor/
 │   ├── timestamps.py      # timestamp validation and normalization (backend-independent)
 │   ├── transcription.py   # backend protocol, result model, transcribe_audio()
 │   ├── public_transcript.py # public transcript contract: export, dumps, loads
+│   ├── pipeline.py        # transcribe_to_file(): end-to-end pipeline
+│   ├── safe_output.py     # atomic, non-overwriting output publication
 │   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon)
 │   └── py.typed           # PEP 561 typing marker
 └── tests/
     ├── conftest.py                       # synthetic audio fixtures, mocked FFprobe output
     ├── test_cli.py
     ├── test_cli_commands.py
+    ├── test_cli_transcribe.py            # transcribe command (mocked backend)
+    ├── test_cli_validate.py              # validate command
+    ├── test_pipeline.py
+    ├── test_safe_output.py
     ├── test_ffmpeg_and_models.py
     ├── test_mlx_backend.py               # MLX adapter with fake modules
     ├── test_preprocessing_failures.py    # mocked subprocess failure scenarios

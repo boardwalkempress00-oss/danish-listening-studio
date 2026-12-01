@@ -213,7 +213,7 @@ def export_transcript(
         TranscriptContractError: The converted data violates the public contract.
     """
     segments = result.playback_segments()
-    model, revision = _split_model_id(result.model)
+    model, revision = split_model_id(result.model)
     body: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "language": result.language,
@@ -249,10 +249,32 @@ def export_transcript(
     return _validate({**body, "transcript_id": str(identifier)}, "Export")
 
 
-def _split_model_id(model_id: str) -> tuple[str, str | None]:
+def split_model_id(model_id: str) -> tuple[str, str | None]:
     """``owner/name@revision`` -> (``owner/name``, ``revision``); others have no revision."""
     model, separator, revision = model_id.rpartition("@")
     return (model, revision) if separator and model else (model_id, None)
+
+
+def check_transcription_info(backend: str, model_id: str) -> TranscriptionInfo:
+    """Check that a backend name and model identifier are valid public contract values.
+
+    Lets callers reject an unusable configuration (for example a local model directory
+    whose name contains spaces) before running a long transcription.
+
+    Raises:
+        TranscriptContractError: The values cannot appear in a public transcript.
+    """
+    model, revision = split_model_id(model_id)
+    try:
+        return TranscriptionInfo.model_validate(
+            {"backend": backend, "model": model, "model_revision": revision}
+        )
+    except ValidationError as error:
+        fields = ", ".join(sorted({str(item["loc"][0]) for item in error.errors()}))
+        raise TranscriptContractError(
+            f"Backend or model identifier cannot be used in a transcript ({fields}): use ASCII "
+            "letters, digits, '.', '_', '-' (and '/', ':' in model identifiers)."
+        ) from error
 
 
 # --- Serialization --------------------------------------------------------------------------

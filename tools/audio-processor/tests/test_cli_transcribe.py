@@ -1,0 +1,511 @@
+"""Tests for ``audio-processor transcribe``.
+
+The backend is the mocked FakeBackend (no model, no inference, no Apple Silicon needed);
+preprocessing uses the real FFmpeg on synthetic audio.
+"""
+
+import errno
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+from jsonschema import Draft202012Validator, FormatChecker
+from typer.testing import CliRunner
+
+from audio_processor import cli
+from audio_processor.mlx_backend import (
+    DEFAULT_MODEL_REPO,
+    DEFAULT_MODEL_REVISION,
+    MlxWhisperBackend,
+)
+from audio_processor.public_transcript import loads
+from audio_processor.transcript import BackendTranscription
+from tests.conftest import AudioFactory, requires_ffmpeg, sha256
+from tests.test_transcription import MOCK_TRANSCRIPTION, FakeBackend
+
+runner = CliRunner(env={"COLUMNS": "120", "NO_COLOR": "1", "TERM": "dumb"})
+SCHEMA = json.loads(
+    (
+        Path(__file__).resolve().parents[3] / "packages/shared/schemas/transcript.v1.schema.json"
+    ).read_text()
+)
+VALIDATOR = Draft202012Validator(SCHEMA, format_checker=FormatChecker())
+
+
+class Result:
+    def __init__(self, exit_code: int, stdout: str, stderr: str) -> None:
+        self.exit_code, self.stdout, self.stderr = exit_code, stdout, stderr
+
+    def summary(self) -> dict[str, Any]:
+        assert self.stdout.count("\n") == 1, "stdout must hold exactly one JSON line"
+        document: dict[str, Any] = json.loads(self.stdout)
+        return document
+
+
+def invoke(*args: str) -> Result:
+    result = runner.invoke(cli.app, list(args), prog_name=cli.PROG_NAME)
+    return Result(result.exit_code, result.stdout, result.stderr)
+
+
+def leftovers(directory: Path) -> list[Path]:
+    return sorted(directory.glob(".*.partial*"))
+
+
+@pytest.fixture
+def fake_backend(monkeypatch: pytest.MonkeyPatch) -> FakeBackend:
+    backend = FakeBackend()
+    calls: list[dict[str, Any]] = []
+
+    def create(selected: cli.Backend, **options: Any) -> FakeBackend:
+        calls.append({"backend": selected, **options})
+        return backend
+
+    monkeypatch.setattr(cli, "create_backend", create)
+    backend.creation_calls = calls  # type: ignore[attr-defined]
+    return backend
+
+
+@pytest.fixture
+def audio(make_audio: AudioFactory) -> Path:
+    return make_audio("Dansk lyd æøå.wav", "wav")
+
+
+# --- Help and arguments ---------------------------------------------------------------------
+
+
+def test_transcribe_help_documents_options() -> None:
+    result = invoke("transcribe", "--help")
+
+    assert result.exit_code == 0
+    for option in (
+        "--output",
+        "--backend",
+        "--model",
+        "--model-revision",
+        "--model-path",
+        "--transcript-id",
+        "--quiet",
+        "--json",
+        "mlx-whisper",
+    ):
+        assert option in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--model-path", ".", "--model", "a/b"], "--model-path"),
+        (["--model-path", ".", "--model-revision", "main"], "--model-path"),
+        (["--transcript-id", "not-a-uuid"], "--transcript-id"),
+        (["--model", "/Users/someone/model"], "not a Hugging Face repository ID"),
+        (["--model", "./owner/name"], "not a Hugging Face repository ID"),
+        (["--model-revision", "bad revision"], "Invalid value for --model-revision"),
+        (["--backend", "whisper-cpp"], "--backend"),
+    ],
+    ids=[
+        "path+model",
+        "path+revision",
+        "bad-uuid",
+        "absolute-path-model",
+        "relative-path-model",
+        "bad-revision",
+        "unknown-backend",
+    ],
+)
+def test_invalid_arguments_exit_2_without_stdout(
+    tmp_path: Path, args: list[str], message: str
+) -> None:
+    result = invoke(
+        "transcribe", str(tmp_path / "in.wav"), "-o", str(tmp_path / "o.json"), "--json", *args
+    )
+
+    assert result.exit_code == 2
+    assert result.stdout == ""
+    assert message in result.stderr
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_missing_output_option_exits_2() -> None:
+    result = invoke("transcribe", "in.wav")
+
+    assert result.exit_code == 2
+    assert "--output" in result.stderr
+
+
+def test_model_options_are_passed_to_backend_factory(
+    fake_backend: FakeBackend, tmp_path: Path
+) -> None:
+    invoke(
+        "transcribe",
+        str(tmp_path / "missing.wav"),
+        "-o",
+        str(tmp_path / "o.json"),
+        "--model",
+        "someone/whisper-da",
+        "--model-revision",
+        "v2",
+    )
+
+    assert fake_backend.creation_calls == [  # type: ignore[attr-defined]
+        {
+            "backend": cli.Backend.MLX_WHISPER,
+            "model": "someone/whisper-da",
+            "revision": "v2",
+            "model_path": None,
+        }
+    ]
+
+
+def test_default_backend_is_pinned_mlx_whisper_small() -> None:
+    backend = cli.create_backend(
+        cli.Backend.MLX_WHISPER, model=None, revision=None, model_path=None
+    )
+
+    assert isinstance(backend, MlxWhisperBackend)
+    assert backend.model_id == f"{DEFAULT_MODEL_REPO}@{DEFAULT_MODEL_REVISION}"
+
+
+# --- Successful transcription (mocked backend) ----------------------------------------------
+
+
+@requires_ffmpeg
+def test_transcribe_writes_valid_transcript(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    original = sha256(audio)
+    output = tmp_path / "out" / "lesson.json"
+    output.parent.mkdir()
+
+    result = invoke("transcribe", str(audio), "-o", str(output))
+
+    assert result.exit_code == 0, result.stderr
+    assert "Transcribed Dansk lyd æøå.wav -> lesson.json" in result.stdout
+    assert "Schema version:   1.0.0" in result.stdout
+    assert "Segments / words: 2 / 3" in result.stdout
+    assert "not measured accuracy" in result.stdout
+    assert "Transcribing Dansk lyd æøå.wav" in result.stderr
+    assert str(tmp_path) not in result.stdout + result.stderr  # names only, no paths
+    transcript = loads(output.read_bytes())
+    assert [s.text for s in transcript.segments] == ["Hej verden.", "Godmorgen."]
+    assert VALIDATOR.is_valid(json.loads(output.read_text()))
+    assert sha256(audio) == original
+    assert leftovers(output.parent) == []
+
+
+@requires_ffmpeg
+def test_json_mode_prints_exactly_one_summary_document(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    result = invoke("transcribe", str(audio), "-o", str(tmp_path / "t.json"), "--json")
+
+    assert result.exit_code == 0
+    summary = result.summary()
+    assert summary["summary_version"] == 1
+    assert summary["command"] == "transcribe"
+    assert summary["status"] == "succeeded"
+    assert (summary["input"], summary["output"]) == ("Dansk lyd æøå.wav", "t.json")
+    assert summary["transcript"]["segment_count"] == 2
+    assert summary["transcript"]["word_count"] == 3
+    assert summary["transcript"]["schema_version"] == "1.0.0"
+    assert summary["model"] == {"backend": "fake", "model": "fake/model", "model_revision": "test"}
+    assert summary["timestamps"] == {
+        "status": "valid",
+        "warnings": 0,
+        "normalization_actions_applied": 0,
+    }
+    assert summary["error"] is None
+    assert summary["processing_seconds"] > 0
+    assert "Transcribing" in result.stderr  # progress goes to stderr only
+
+
+@requires_ffmpeg
+def test_quiet_json_mode_has_empty_stderr(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    result = invoke("transcribe", str(audio), "-o", str(tmp_path / "t.json"), "--json", "--quiet")
+
+    assert result.exit_code == 0
+    assert result.summary()["status"] == "succeeded"
+    assert result.stderr == ""
+
+
+@requires_ffmpeg
+def test_quiet_human_mode_prints_nothing(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    result = invoke("transcribe", str(audio), "-o", str(tmp_path / "t.json"), "-q")
+
+    assert result.exit_code == 0
+    assert (result.stdout, result.stderr) == ("", "")
+    assert (tmp_path / "t.json").is_file()
+
+
+@requires_ffmpeg
+def test_caller_supplied_transcript_id_is_used(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    result = invoke(
+        "transcribe",
+        str(audio),
+        "-o",
+        str(tmp_path / "t.json"),
+        "--json",
+        "--transcript-id",
+        "7C9E6679-7425-40DE-944B-E07FC1F90AE7",
+    )
+
+    expected = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+    assert result.summary()["transcript"]["transcript_id"] == expected
+    assert loads((tmp_path / "t.json").read_bytes()).transcript_id == expected
+
+
+@requires_ffmpeg
+def test_repeated_transcription_is_deterministic(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    first, second = tmp_path / "a.json", tmp_path / "b.json"
+
+    invoke("transcribe", str(audio), "-o", str(first), "-q")
+    invoke("transcribe", str(audio), "-o", str(second), "-q")
+
+    assert first.read_bytes() == second.read_bytes()
+    assert uuid.UUID(loads(first.read_bytes()).transcript_id).version == 5
+
+
+@requires_ffmpeg
+def test_valid_silence_is_exported(fake_backend: FakeBackend, audio: Path, tmp_path: Path) -> None:
+    fake_backend.result = BackendTranscription(language="da", text="", segments=())
+
+    result = invoke("transcribe", str(audio), "-o", str(tmp_path / "t.json"), "--json")
+
+    assert result.exit_code == 0
+    assert result.summary()["timestamps"]["status"] == "no_speech"
+    assert result.summary()["transcript"]["segment_count"] == 0
+    assert loads((tmp_path / "t.json").read_bytes()).segments == ()
+
+
+# --- Failures (exit 1, no output, no temporary files) ---------------------------------------
+
+
+@requires_ffmpeg
+def test_invalid_timestamps_are_rejected(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    fake_backend.result = MOCK_TRANSCRIPTION.model_copy(
+        update={"segments": tuple(reversed(MOCK_TRANSCRIPTION.segments))}
+    )
+
+    result = invoke("transcribe", str(audio), "-o", str(tmp_path / "t.json"), "--json")
+
+    assert result.exit_code == 1
+    summary = result.summary()
+    assert summary["status"] == "failed"
+    assert summary["error"]["type"] == "TimestampValidationError"
+    assert summary["transcript"] is None
+    assert "Error:" in result.stderr
+    assert not (tmp_path / "t.json").exists()
+    assert leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("output_name", "error_type"),
+    [("t.txt", "OutputFileError"), ("missing-dir/t.json", "OutputFileError")],
+)
+def test_invalid_output_is_rejected_before_transcription(
+    fake_backend: FakeBackend, tmp_path: Path, output_name: str, error_type: str
+) -> None:
+    source = tmp_path / "in.wav"
+    source.write_bytes(b"RIFF")
+
+    result = invoke("transcribe", str(source), "-o", str(tmp_path / output_name), "--json")
+
+    assert result.exit_code == 1
+    assert result.summary()["error"]["type"] == error_type
+    assert fake_backend.calls == []
+
+
+def test_missing_input_is_reported(fake_backend: FakeBackend, tmp_path: Path) -> None:
+    result = invoke(
+        "transcribe", str(tmp_path / "missing.wav"), "-o", str(tmp_path / "t.json"), "--json"
+    )
+
+    assert result.exit_code == 1
+    assert result.summary()["error"]["type"] == "InputFileError"
+    assert not (tmp_path / "t.json").exists()
+
+
+def test_existing_output_is_never_modified(fake_backend: FakeBackend, tmp_path: Path) -> None:
+    source = tmp_path / "in.wav"
+    source.write_bytes(b"RIFF")
+    existing = tmp_path / "t.json"
+    existing.write_text("keep me")
+
+    result = invoke("transcribe", str(source), "-o", str(existing), "--json")
+
+    assert result.exit_code == 1
+    assert result.summary()["error"]["type"] == "OutputExistsError"
+    assert existing.read_text() == "keep me"
+    assert fake_backend.calls == []
+
+
+def test_output_symlinked_to_input_is_rejected(fake_backend: FakeBackend, tmp_path: Path) -> None:
+    source = tmp_path / "in.wav"
+    source.write_bytes(b"RIFF")
+    (tmp_path / "t.json").symlink_to(source)
+
+    result = invoke("transcribe", str(source), "-o", str(tmp_path / "t.json"), "--json")
+
+    assert result.exit_code == 1
+    assert "same file as the input" in result.summary()["error"]["message"]
+    assert source.read_bytes() == b"RIFF"
+
+
+@requires_ffmpeg
+def test_concurrently_created_output_is_kept(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "t.json"
+    real_link = os.link
+
+    def race(source: Path, target: Path) -> None:
+        if Path(target) == output:
+            output.write_text("written by another process")
+        real_link(source, target)
+
+    monkeypatch.setattr("audio_processor.safe_output.os.link", race)
+
+    result = invoke("transcribe", str(audio), "-o", str(output), "--json")
+
+    assert result.exit_code == 1
+    assert result.summary()["error"]["type"] == "OutputExistsError"
+    assert output.read_text() == "written by another process"
+    assert leftovers(tmp_path) == []
+
+
+@requires_ffmpeg
+def test_unsupported_file_system_fails_closed(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "t.json"
+    real_link = os.link
+
+    def no_links_for_json(source: Path, target: Path) -> None:
+        if str(target).endswith(".json"):
+            raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+        real_link(source, target)  # preprocessing's WAV publication still works
+
+    monkeypatch.setattr("audio_processor.safe_output.os.link", no_links_for_json)
+
+    result = invoke("transcribe", str(audio), "-o", str(output), "--json")
+
+    assert result.exit_code == 1
+    assert result.summary()["error"]["type"] == "OutputPublicationError"
+    assert not output.exists()
+    assert leftovers(tmp_path) == []
+
+
+@requires_ffmpeg
+def test_interruption_exits_130_and_cleans_up(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path
+) -> None:
+    fake_backend.error = KeyboardInterrupt()
+    work = tmp_path / "out"
+    work.mkdir()
+
+    result = invoke("transcribe", str(audio), "-o", str(work / "t.json"), "--json")
+
+    assert result.exit_code == 130
+    assert result.summary()["status"] == "interrupted"
+    assert result.summary()["error"]["type"] == "KeyboardInterrupt"
+    assert "Interrupted" in result.stderr
+    assert list(work.iterdir()) == []
+
+
+def test_unusable_local_model_name_is_rejected_before_transcription(tmp_path: Path) -> None:
+    source = tmp_path / "in.wav"
+    source.write_bytes(b"RIFF")
+    model_dir = tmp_path / "my model æ"
+    model_dir.mkdir()
+
+    result = invoke(
+        "transcribe",
+        str(source),
+        "-o",
+        str(tmp_path / "t.json"),
+        "--model-path",
+        str(model_dir),
+        "--json",
+    )
+
+    assert result.exit_code == 1
+    assert result.summary()["error"]["type"] == "TranscriptContractError"
+    assert result.summary()["model"]["model"] == "local:my model æ"
+
+
+# --- Optional dependency and model errors through the real backend --------------------------
+
+
+def _audio_file(tmp_path: Path) -> Path:
+    source = tmp_path / "in.wav"
+    source.write_bytes(b"RIFF")
+    return source
+
+
+def test_missing_optional_dependency_is_actionable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    monkeypatch.setitem(sys.modules, "mlx_whisper", None)
+
+    result = invoke(
+        "transcribe", str(_audio_file(tmp_path)), "-o", str(tmp_path / "t.json"), "--json"
+    )
+
+    assert result.exit_code == 1
+    error = result.summary()["error"]
+    assert error["type"] == "BackendUnavailableError"
+    assert "uv sync --locked --extra mlx" in error["message"]
+
+
+def test_unsupported_platform_is_reported(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: "x86_64")
+
+    result = invoke("transcribe", str(_audio_file(tmp_path)), "-o", str(tmp_path / "t.json"))
+
+    assert result.exit_code == 1
+    assert "requires macOS on Apple Silicon" in result.stderr
+
+
+def test_missing_model_guidance_names_exact_download(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tests.test_mlx_backend import FakeHub, FakeMlxWhisper, fake_numpy
+
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    monkeypatch.setitem(sys.modules, "mlx_whisper", FakeMlxWhisper())
+    monkeypatch.setitem(sys.modules, "numpy", fake_numpy())
+    monkeypatch.setitem(sys.modules, "huggingface_hub", FakeHub(snapshot=None))
+
+    result = invoke(
+        "transcribe", str(_audio_file(tmp_path)), "-o", str(tmp_path / "t.json"), "--json"
+    )
+
+    assert result.exit_code == 1
+    message = result.summary()["error"]["message"]
+    assert "never downloaded automatically" in message
+    assert (
+        f"hf download {DEFAULT_MODEL_REPO} --revision {DEFAULT_MODEL_REVISION} "
+        "config.json weights.npz"
+    ) in message
+    assert result.summary()["model"] == {
+        "backend": "mlx-whisper",
+        "model": DEFAULT_MODEL_REPO,
+        "model_revision": DEFAULT_MODEL_REVISION,
+    }

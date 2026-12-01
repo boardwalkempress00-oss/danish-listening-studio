@@ -91,3 +91,15 @@ class TranscriptContractError(AudioProcessingError):
 
 class UnsupportedSchemaVersionError(TranscriptContractError):
     """A transcript document declares a schema version this reader does not support."""
+
+
+class BackendConfigurationError(TranscriptionError):
+    """A transcription backend was configured with incompatible or malformed options.
+
+    ``parameter`` names the offending backend argument (for example ``"revision"``), so
+    callers such as the CLI can point at the right option.
+    """
+
+    def __init__(self, message: str, *, parameter: str | None = None) -> None:
+        super().__init__(message)
+        self.parameter = parameter

@@ -4,16 +4,18 @@ Requires the optional ``mlx`` extra (``uv sync --extra mlx``) on macOS arm64. Al
 Apple-specific modules (``mlx_whisper``, ``huggingface_hub``, ``numpy``) are imported
 lazily, so importing this module never requires them.
 
-Model handling is strictly offline:
+Model selection is explicit and never ambiguous:
 
-- A model is either a local directory or a Hugging Face repository ID that has already
-  been downloaded to the local Hugging Face cache. It is resolved with
-  ``local_files_only=True``, so this backend never downloads anything.
-- The resolved *local directory* is passed to MLX Whisper. Given a non-existent path,
-  MLX Whisper would otherwise download the repository itself.
-- Only ``config.json`` and a ``weights.safetensors``/``weights.npz`` file are used; no
-  repository code is executed.
-- There is no fallback to another model.
+- **Repository mode** (``model``, ``revision``): a Hugging Face repository ID resolved from
+  the local Hugging Face cache with ``local_files_only=True``. A local directory with the
+  same name is never consulted. The default is the pinned Whisper Small revision.
+- **Local mode** (``model_path``): a local model directory, selected explicitly. It cannot
+  be combined with ``model`` or ``revision``.
+
+There is no fallback between modes or to another model, and nothing is ever downloaded.
+The resolved *local directory* is passed to MLX Whisper, which would otherwise download a
+repository itself. Only ``config.json`` and ``weights.safetensors``/``weights.npz`` are
+read; no repository code is executed.
 """
 
 import importlib
@@ -28,6 +30,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from audio_processor.errors import (
+    BackendConfigurationError,
     BackendUnavailableError,
     InferenceError,
     ModelNotAvailableError,
@@ -41,14 +44,20 @@ from audio_processor.transcript import BackendTranscription, TranscriptionOption
 DEFAULT_MODEL_REPO = "mlx-community/whisper-small-mlx"
 #: Pinned commit of :data:`DEFAULT_MODEL_REPO`, so a changed upload is never used silently.
 DEFAULT_MODEL_REVISION = "45f3915923c7a79a5a5b5a7d909d39aeb0e5630e"
+#: Files of the pinned default model (verified in the repository at that revision).
+DEFAULT_MODEL_FILES = ("config.json", "weights.npz")
 
 CONFIG_FILE = "config.json"
 WEIGHT_FILES = ("weights.safetensors", "weights.npz")
 #: Whisper vocabulary size of multilingual models; English-only (.en) models use 51864.
 MULTILINGUAL_MIN_VOCAB = 51865
 
-_REPO_ID = re.compile(r"^[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*$")
-_INSTALL_HINT = "Install the optional backend with: uv sync --extra mlx"
+#: Hugging Face repository ID: ``owner/name``, ASCII only.
+REPO_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+#: Commit hash, branch or tag. No whitespace or leading punctuation.
+REVISION_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,99}")
+_COMMIT = re.compile(r"[0-9a-f]{40}")
+_INSTALL_HINT = "Reinstall the optional backend with: uv sync --locked --extra mlx"
 
 
 def is_supported_platform() -> bool:
@@ -57,27 +66,72 @@ def is_supported_platform() -> bool:
 
 
 def download_command(repo_id: str = DEFAULT_MODEL_REPO, revision: str | None = None) -> str:
-    """Shell command a user can run to download a model explicitly (never run here)."""
+    """Explicit download guidance for a repository model (never run by this package).
+
+    For the pinned default model the exact files are known and listed. For any other
+    repository the files are not guessed: the whole repository (at ``revision``, if given)
+    is downloaded, and the message states which files the backend requires.
+    """
     revision_option = f" --revision {revision}" if revision else ""
-    return f"uv run --extra mlx hf download {repo_id}{revision_option} {CONFIG_FILE} weights.npz"
+    command = f"uv run --extra mlx hf download {repo_id}{revision_option}"
+    if repo_id == DEFAULT_MODEL_REPO and revision == DEFAULT_MODEL_REVISION:
+        return f"{command} {' '.join(DEFAULT_MODEL_FILES)}"
+    return (
+        f"{command} (the model must provide {CONFIG_FILE} and "
+        f"{' or '.join(WEIGHT_FILES)} in MLX Whisper format)"
+    )
 
 
 class MlxWhisperBackend:
     """Transcription backend using ``mlx_whisper.transcribe``."""
 
-    def __init__(self, model: str = DEFAULT_MODEL_REPO, *, revision: str | None = None) -> None:
+    def __init__(
+        self,
+        model: str | None = None,
+        *,
+        revision: str | None = None,
+        model_path: Path | None = None,
+    ) -> None:
         """Configure the backend. Nothing is imported or loaded until :meth:`prepare`.
 
         Args:
-            model: A local model directory, or a Hugging Face repository ID available in
-                the local Hugging Face cache.
-            revision: Repository commit/branch to use. Defaults to the pinned commit for
-                :data:`DEFAULT_MODEL_REPO`, otherwise to the cached ``main``.
+            model: Hugging Face repository ID (``owner/name``) in the local cache.
+                Defaults to :data:`DEFAULT_MODEL_REPO`. Never interpreted as a path.
+            revision: Repository revision. Defaults to :data:`DEFAULT_MODEL_REVISION` for
+                the default repository; for other repositories, to the cached ``main``.
+            model_path: Explicit local model directory. Mutually exclusive with ``model``
+                and ``revision``.
+
+        Raises:
+            BackendConfigurationError: Incompatible or malformed arguments.
         """
-        self._model = model
-        self._revision = revision or (
-            DEFAULT_MODEL_REVISION if model == DEFAULT_MODEL_REPO else None
-        )
+        self._model_path = model_path
+        self._repo: str | None = None
+        self._revision: str | None = None
+        self._resolved_revision: str | None = None
+        if model_path is not None:
+            if model is not None or revision is not None:
+                raise BackendConfigurationError(
+                    "A local model path cannot be combined with a repository model or "
+                    "revision; choose either a repository model or a local model path.",
+                    parameter="model_path",
+                )
+        else:
+            repo = DEFAULT_MODEL_REPO if model is None else model
+            if REPO_ID_PATTERN.fullmatch(repo) is None:
+                raise BackendConfigurationError(
+                    f"'{Path(repo).name}' is not a Hugging Face repository ID of the form "
+                    "'owner/name'. Use a local model path for model directories.",
+                    parameter="model",
+                )
+            if revision is not None and REVISION_PATTERN.fullmatch(revision) is None:
+                raise BackendConfigurationError(
+                    f"Invalid model revision '{revision[:40]}'.", parameter="revision"
+                )
+            self._repo = repo
+            self._revision = revision or (
+                DEFAULT_MODEL_REVISION if repo == DEFAULT_MODEL_REPO else None
+            )
         self._model_dir: Path | None = None
         self._mlx_whisper: ModuleType | None = None
         self._numpy: ModuleType | None = None
@@ -88,17 +142,22 @@ class MlxWhisperBackend:
 
     @property
     def model_id(self) -> str:
-        """Model identifier safe for logs and results (no full local paths)."""
-        local = Path(self._model).expanduser()
-        if local.is_dir():
-            return f"local:{local.name}"
-        return f"{self._model}@{self._revision}" if self._revision else self._model
+        """Model identifier safe for logs and results (no full local paths).
+
+        ``owner/name@revision`` in repository mode (the resolved commit when a branch was
+        resolved from the cache), ``local:<directory name>`` in local mode.
+        """
+        if self._model_path is not None:
+            return f"local:{self._model_path.name}"
+        revision = self._resolved_revision or self._revision
+        return f"{self._repo}@{revision}" if revision else f"{self._repo}"
 
     def prepare(self) -> None:
         """Check platform, optional dependencies and local model files. Downloads nothing.
 
         Raises:
-            BackendUnavailableError: Unsupported platform or missing optional dependency.
+            BackendUnavailableError: Unsupported platform, or an optional dependency is
+                missing or fails to load (including native library errors).
             ModelNotAvailableError: The model is not available locally or is invalid.
         """
         if not is_supported_platform():
@@ -139,37 +198,63 @@ class MlxWhisperBackend:
     # --- Model resolution ------------------------------------------------------------------
 
     def _resolve_model_dir(self) -> Path:
-        local = Path(self._model).expanduser()
-        if local.is_dir():
-            return _validate_model_dir(local, f"local:{local.name}")
-        if not _REPO_ID.fullmatch(self._model):
+        if self._model_path is not None:
+            return self._resolve_local_model(self._model_path)
+        return self._resolve_repository_model(self._repo or DEFAULT_MODEL_REPO)
+
+    def _resolve_local_model(self, model_path: Path) -> Path:
+        label = f"local:{model_path.name}"
+        if not model_path.is_dir():
             raise ModelNotAvailableError(
-                f"Model '{Path(self._model).name}' is neither an existing local directory nor a "
-                "Hugging Face repository ID of the form 'owner/name'."
+                f"Local model directory {label} does not exist. It must contain "
+                f"{CONFIG_FILE} and {' or '.join(WEIGHT_FILES)}."
             )
+        return _validate_model_dir(model_path, label)
+
+    def _resolve_repository_model(self, repo: str) -> Path:
         hub = _import_optional("huggingface_hub")
         try:
-            snapshot = hub.snapshot_download(
-                repo_id=self._model,
-                revision=self._revision,
-                local_files_only=True,  # never download
-                allow_patterns=[CONFIG_FILE, *WEIGHT_FILES],
+            snapshot = Path(
+                hub.snapshot_download(
+                    repo_id=repo,
+                    revision=self._revision,
+                    local_files_only=True,  # never download
+                    allow_patterns=[CONFIG_FILE, *WEIGHT_FILES],
+                )
             )
         except Exception as error:
             raise ModelNotAvailableError(
                 f"Model {self.model_id} is not available in the local Hugging Face cache. "
                 "Models are never downloaded automatically. Download it explicitly with: "
-                f"{download_command(self._model, self._revision)}"
+                f"{download_command(repo, self._revision)}"
             ) from error
-        return _validate_model_dir(Path(snapshot), self.model_id)
+        if self._revision is None and _COMMIT.fullmatch(snapshot.name):
+            self._resolved_revision = snapshot.name  # the commit the cached branch points to
+        return _validate_model_dir(snapshot, self.model_id)
 
 
 def _import_optional(module_name: str) -> ModuleType:
+    """Import an optional dependency, reporting environment problems actionably.
+
+    ``ImportError`` (not installed, or a broken installation) and ``OSError`` (a native
+    library could not be loaded) are wrapped. Other exceptions, including programming
+    defects, ``KeyboardInterrupt`` and ``SystemExit``, propagate unchanged. Messages contain
+    the exception type only, because native loader messages include local library paths.
+    """
     try:
         return importlib.import_module(module_name)
     except ImportError as error:
+        missing = isinstance(error, ModuleNotFoundError)
+        reason = "is not installed" if missing else "failed to import"
         raise BackendUnavailableError(
-            f"Optional dependency '{module_name}' is not installed. {_INSTALL_HINT}"
+            f"Optional dependency '{module_name}' {reason} ({type(error).__name__}). "
+            f"{_INSTALL_HINT}"
+        ) from error
+    except OSError as error:
+        raise BackendUnavailableError(
+            f"Optional dependency '{module_name}' could not load a native library "
+            f"({type(error).__name__}). Check that you use a native arm64 Python on a "
+            f"supported macOS version. {_INSTALL_HINT}"
         ) from error
 
 

@@ -222,7 +222,7 @@ def test_real_conversion_fails_closed_without_hard_links(
     def no_links(src: Path, dst: Path) -> None:
         raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
 
-    monkeypatch.setattr("audio_processor.preprocessing.os.link", no_links)
+    monkeypatch.setattr("audio_processor.safe_output.os.link", no_links)
 
     with pytest.raises(OutputPublicationError, match="does not support hard links"):
         preprocess_audio(source, output_dir / "out.wav")
@@ -243,7 +243,7 @@ def test_real_file_created_just_before_publication_is_kept(
         output.write_bytes(b"written by another process")
         real_link(src, dst)  # the real OS call must refuse with FileExistsError
 
-    monkeypatch.setattr("audio_processor.preprocessing.os.link", create_destination_then_link)
+    monkeypatch.setattr("audio_processor.safe_output.os.link", create_destination_then_link)
 
     with pytest.raises(OutputExistsError):
         preprocess_audio(source, output)

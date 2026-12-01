@@ -247,4 +247,5 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [CI architecture and repository governance](ci-governance.md): the implemented CI pipeline, branch ruleset and security controls.
 - [Transcription engine](transcription-engine.md): the implemented local transcription engine, model handling, first real-inference measurements and review findings.
 - [Transcript data contract](transcript-data-contract.md): the versioned public transcript JSON format shared by the processor, API and frontend.
+- [Audio processor CLI runbook](../runbooks/audio-processor-cli.md): installing, running and troubleshooting `audio-processor transcribe` and `validate`.
 - [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md)

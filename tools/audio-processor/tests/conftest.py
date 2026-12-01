@@ -4,6 +4,13 @@ Integration tests generate short synthetic audio (sine tones) with the locally i
 FFmpeg in pytest's temporary directories. No audio fixtures are stored in the repository.
 """
 
+import os
+
+# Defence in depth: tests must never download models. Set before huggingface_hub can be
+# imported (it reads this variable at import time). The MLX backend additionally resolves
+# models with local_files_only=True.
+os.environ["HF_HUB_OFFLINE"] = "1"
+
 import hashlib
 import json
 import shutil

@@ -245,4 +245,5 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 ## Related documentation
 
 - [CI architecture and repository governance](ci-governance.md): the implemented CI pipeline, branch ruleset and security controls.
+- [Transcription engine](transcription-engine.md): the implemented local transcription engine, model handling, first real-inference measurements and review findings.
 - [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md)

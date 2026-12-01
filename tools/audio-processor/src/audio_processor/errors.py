@@ -52,3 +52,26 @@ class ConversionError(AudioProcessingError):
 
 class OutputValidationError(ConversionError):
     """The converted output does not meet the required audio specification."""
+
+
+class TranscriptionError(AudioProcessingError):
+    """Base class for speech recognition errors."""
+
+
+class BackendUnavailableError(TranscriptionError):
+    """The transcription backend cannot run here (missing optional dependency or platform)."""
+
+
+class ModelNotAvailableError(TranscriptionError):
+    """The requested model is not available locally, or its files are invalid.
+
+    Models are never downloaded implicitly and there is no fallback to another model.
+    """
+
+
+class InferenceError(TranscriptionError):
+    """The backend failed while transcribing audio."""
+
+
+class TranscriptionOutputError(TranscriptionError):
+    """The backend returned output that does not match the expected structure."""

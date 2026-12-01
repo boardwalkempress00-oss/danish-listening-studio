@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:danish-listening-studio:schema:transcript:v1",
+  "title": "Danish Listening Studio transcript",
+  "description": "Canonical public transcript data contract, schema version 1.0.x. Timestamps are integer milliseconds from the start of the processed audio. All objects are closed: unknown properties are invalid. Every property is required; optional values are expressed as null. See docs/architecture/transcript-data-contract.md.",
+  "$comment": "Relational invariants that JSON Schema cannot express and that every consumer must also enforce: segment id equals its array position; 0 <= start_ms <= end_ms; segments and words (across the whole transcript) are ordered by start_ms and overlap the previous item by at most 50 ms; every word lies within its segment; every end_ms <= duration_ms + 500; a segment without words has text without letters or digits; translation keys differ from the source language.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "transcript_id",
+    "language",
+    "duration_ms",
+    "transcription",
+    "segments"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "Semantic version of this contract. This schema accepts 1.0.x.",
+      "type": "string",
+      "pattern": "^1\\.0\\.(0|[1-9][0-9]*)$"
+    },
+    "transcript_id": {
+      "description": "Lowercase canonical RFC 9562 UUID identifying this transcript.",
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "language": {
+      "description": "Source language of the speech (BCP 47 tag with a lowercase primary subtag), for example \"da\".",
+      "$ref": "#/$defs/language_code"
+    },
+    "duration_ms": {
+      "description": "Duration of the processed audio the timestamps refer to, in milliseconds.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "transcription": {
+      "$ref": "#/$defs/transcription"
+    },
+    "segments": {
+      "description": "Timed segments in playback order. May be empty for audio without speech.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/segment"
+      }
+    }
+  },
+  "$defs": {
+    "language_code": {
+      "type": "string",
+      "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$"
+    },
+    "milliseconds": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "transcription": {
+      "description": "The speech recognition backend and model that produced the transcript.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["backend", "model", "model_revision"],
+      "properties": {
+        "backend": {
+          "description": "Recognition backend identifier, for example \"mlx-whisper\".",
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]{0,63}$"
+        },
+        "model": {
+          "description": "Model identifier, for example a Hugging Face repository ID. Never a local filesystem path.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$"
+        },
+        "model_revision": {
+          "description": "Pinned model revision (for example a commit hash), or null when not applicable.",
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "segment": {
+      "description": "A timed segment, roughly a phrase or sentence.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "start_ms", "end_ms", "text", "words", "translations"],
+      "properties": {
+        "id": {
+          "description": "Sequential identifier equal to the segment's position: 0, 1, 2, ...",
+          "type": "integer",
+          "minimum": 0
+        },
+        "start_ms": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "end_ms": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "text": {
+          "description": "Recognised text of the segment. May be empty or non-speech (for example \"♪\") when there are no words.",
+          "type": "string"
+        },
+        "words": {
+          "description": "Words with timestamps, in playback order. Empty only for non-speech segments.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/word"
+          }
+        },
+        "translations": {
+          "description": "Translations of the segment keyed by target language code. Empty until translations are produced.",
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/language_code"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/translation"
+          }
+        }
+      }
+    },
+    "word": {
+      "description": "A recognised word with its timing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "start_ms", "end_ms", "probability"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "start_ms": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "end_ms": {
+          "$ref": "#/$defs/milliseconds"
+        },
+        "probability": {
+          "description": "Model confidence for this word in [0, 1], or null if the backend provides none. It is not measured transcription accuracy and must not be presented as such.",
+          "oneOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "translation": {
+      "description": "A translation of one segment into the language given by its key.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}

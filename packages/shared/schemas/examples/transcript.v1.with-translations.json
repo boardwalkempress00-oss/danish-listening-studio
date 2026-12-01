@@ -1,0 +1,41 @@
+{
+  "duration_ms": 2000,
+  "language": "da",
+  "schema_version": "1.0.0",
+  "segments": [
+    {
+      "end_ms": 1800,
+      "id": 0,
+      "start_ms": 0,
+      "text": "Hej verden.",
+      "translations": {
+        "de": {
+          "text": "Hallo Welt."
+        },
+        "en": {
+          "text": "Hello world."
+        }
+      },
+      "words": [
+        {
+          "end_ms": 500,
+          "probability": 0.97,
+          "start_ms": 0,
+          "text": "Hej"
+        },
+        {
+          "end_ms": 1800,
+          "probability": 0.9,
+          "start_ms": 500,
+          "text": "verden."
+        }
+      ]
+    }
+  ],
+  "transcript_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "transcription": {
+    "backend": "example-backend",
+    "model": "example-model",
+    "model_revision": null
+  }
+}

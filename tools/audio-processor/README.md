@@ -2,7 +2,7 @@
 
 Local Python pipeline for Danish Listening Studio. It normalizes Danish audio with FFmpeg and, in later steps, will transcribe it with word-level timestamps, translate sentences to English and upload the results through the Workers API. See [ADR 0002](../../docs/architecture/adr/0002-local-ai-processing.md) and the [architecture overview](../../docs/architecture/overview.md).
 
-> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated and has been validated with one short real Danish recording. **No model is bundled**: it must be downloaded explicitly, and accuracy has not yet been measured against reference transcripts. There is no transcription CLI yet. Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
+> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated and has been validated with one short real Danish recording. **No model is bundled**: it must be downloaded explicitly, and accuracy has not yet been measured against reference transcripts. Results can be exported to the versioned public transcript JSON format. There is no transcription CLI yet. Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
 
 | Item | Value |
 | --- | --- |
@@ -183,6 +183,23 @@ Every transcription is checked by a backend-independent timestamp layer (`audio_
   - `result.playback_segments()` returns the normalized segments.
 - **Tolerances** (`TimestampPolicy`, configurable via `transcribe_audio(..., timestamp_policy=...)`): boundary 0.25 s, audio duration 0.5 s, overlap 0.05 s.
 
+### Public transcript export
+
+`audio_processor.public_transcript` converts a result into the versioned public JSON format defined by the canonical schema [packages/shared/schemas/transcript.v1.schema.json](../../packages/shared/schemas/transcript.v1.schema.json). See [Transcript data contract](../../docs/architecture/transcript-data-contract.md).
+
+```python
+from audio_processor.public_transcript import dumps, export_transcript, loads
+
+transcript = export_transcript(result)  # fails if timestamps are unusable for playback
+text = dumps(transcript)  # deterministic JSON
+same = loads(text)  # parses and fully validates; rejects unsupported versions and NaN
+```
+
+- **What's exported:** only normalized playback segments, as integer milliseconds (half-up rounding of the decimal value), with text and word probabilities preserved exactly.
+- **What's not:** paths, file names, timestamp diagnostics and Whisper decoding-window metrics (`avg_logprob`, `no_speech_probability`, `compression_ratio`, `temperature`).
+- **`transcript_id`:** is supplied by the caller, or derived from the content (UUID version 5), so it is stable across repeated exports.
+- **Probability:** word `probability` is model confidence, not measured accuracy.
+
 ### Supported platforms
 
 | Platform | Inspection and preprocessing | MLX Whisper transcription |
@@ -292,7 +309,7 @@ Transcription tests use mocked backends and fake `mlx_whisper`, `huggingface_hub
 ## Dependencies
 
 - **Runtime** (`[project.dependencies]`): Pydantic, Typer.
-- **Development** (`[dependency-groups].dev`, installed by `uv sync` by default): pytest, pytest-cov, Ruff, mypy.
+- **Development** (`[dependency-groups].dev`, installed by `uv sync` by default): pytest, pytest-cov, Ruff, mypy, and `jsonschema` with `types-jsonschema` (a standards-compliant Draft 2020-12 validator, used only by the contract tests).
 - **Optional** (`[project.optional-dependencies].mlx`, Apple Silicon only): `mlx-whisper`, `huggingface-hub`, `numpy`.
 - **System:** FFmpeg (`ffmpeg`, `ffprobe`).
 
@@ -324,6 +341,7 @@ tools/audio-processor/
 │   ├── transcript.py      # transcript models with per-value timestamp invariants
 │   ├── timestamps.py      # timestamp validation and normalization (backend-independent)
 │   ├── transcription.py   # backend protocol, result model, transcribe_audio()
+│   ├── public_transcript.py # public transcript contract: export, dumps, loads
 │   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon)
 │   └── py.typed           # PEP 561 typing marker
 └── tests/
@@ -335,6 +353,8 @@ tools/audio-processor/
     ├── test_preprocessing_failures.py    # mocked subprocess failure scenarios
     ├── test_preprocessing_integration.py # real FFmpeg with synthetic audio
     ├── test_timestamps.py                # timestamp validation and normalization
+    ├── test_public_transcript.py         # export, rounding, identifiers, serialization
+    ├── test_transcript_contract.py       # JSON Schema and Python model parity
     └── test_transcription.py             # engine with a mocked backend
 ```
 

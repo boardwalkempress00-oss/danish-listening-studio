@@ -1,0 +1,63 @@
+{
+  "duration_ms": 4200,
+  "language": "da",
+  "schema_version": "1.0.0",
+  "segments": [
+    {
+      "end_ms": 1900,
+      "id": 0,
+      "start_ms": 0,
+      "text": "Hej og velkommen.",
+      "translations": {},
+      "words": [
+        {
+          "end_ms": 420,
+          "probability": 0.98,
+          "start_ms": 0,
+          "text": "Hej"
+        },
+        {
+          "end_ms": 610,
+          "probability": 0.95,
+          "start_ms": 420,
+          "text": "og"
+        },
+        {
+          "end_ms": 1900,
+          "probability": 0.91,
+          "start_ms": 610,
+          "text": "velkommen."
+        }
+      ]
+    },
+    {
+      "end_ms": 2600,
+      "id": 1,
+      "start_ms": 1900,
+      "text": "♪",
+      "translations": {},
+      "words": []
+    },
+    {
+      "end_ms": 4100,
+      "id": 2,
+      "start_ms": 2600,
+      "text": "Godmorgen.",
+      "translations": {},
+      "words": [
+        {
+          "end_ms": 4100,
+          "probability": null,
+          "start_ms": 2700,
+          "text": "Godmorgen."
+        }
+      ]
+    }
+  ],
+  "transcript_id": "3f2b8c1e-6d4a-5b9e-8c7d-1a2b3c4d5e6f",
+  "transcription": {
+    "backend": "mlx-whisper",
+    "model": "mlx-community/whisper-small-mlx",
+    "model_revision": "45f3915923c7a79a5a5b5a7d909d39aeb0e5630e"
+  }
+}

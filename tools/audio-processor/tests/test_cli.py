@@ -36,6 +36,9 @@ def test_help_lists_usage_and_options(args: list[str]) -> None:
     assert "Usage: audio-processor" in result.output
     assert "--version" in result.output
     assert "--help" in result.output
+    # Intentional change in Step 3.2A: the inspect and preprocess commands are listed.
+    assert "inspect" in result.output
+    assert "preprocess" in result.output
 
 
 def test_version_prints_program_name_and_metadata_version() -> None:

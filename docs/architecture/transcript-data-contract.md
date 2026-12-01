@@ -151,6 +151,8 @@ The limits in rules 4 and 6 equal the default timestamp policy (0.05 s and 0.5 s
 
 ### Reading documents
 
+Transcript files can be checked from the command line with `audio-processor validate FILE [--json]` ([CLI runbook](../runbooks/audio-processor-cli.md)). It uses the same Python reader, without a runtime JSON Schema dependency. The contract tests keep the reader and the canonical schema consistent.
+
 The Python reader (`loads`) accepts only standard JSON: `NaN`, `Infinity` and `-Infinity` are rejected. It checks `schema_version` first, then all schema rules and relational invariants. It is stricter than plain JSON Schema in one respect: integer fields reject integral floats such as `1.0`, which JSON Schema treats as integers.
 
 ## 7. Playback contract for consumers

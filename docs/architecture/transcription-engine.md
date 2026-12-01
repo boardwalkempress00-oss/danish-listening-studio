@@ -2,7 +2,7 @@
 
 This document describes the local speech recognition engine in `tools/audio-processor`: its architecture, model handling, the results of the first real inference (Step 3.3B) and the review findings (Step 3.3C).
 
-> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)), and so is the public transcript format ([Transcript data contract](transcript-data-contract.md), Step 3.5A). A transcription CLI is planned (see [Planned improvements](#12-planned-improvements)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
+> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)), and so is the public transcript format ([Transcript data contract](transcript-data-contract.md), Step 3.5A). The production CLI is implemented (Step 3.6A, [CLI runbook](../runbooks/audio-processor-cli.md)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
 
 ## Evidence labels
 
@@ -262,20 +262,20 @@ The same pinned model and the same 59.536 s sample were run again through the fu
 
 ## 9. Step 3.3C review findings
 
-No Critical or High findings. No code changes were needed in Step 3.3C; the findings below were scheduled rather than fixed. L1–L3 were resolved in Step 3.4A.
+No Critical or High findings. No code changes were needed in Step 3.3C; the findings below were scheduled rather than fixed. L1–L3 were resolved in Step 3.4A, M2 in Step 3.5A, and M1, L4, L5 and L6 in Step 3.6A. M3 and M4 remain open (Step 3.9).
 
 | ID | Severity | Finding | Evidence | Planned handling |
 | --- | --- | --- | --- | --- |
-| M1 | Medium | A directory named like the repository ID relative to the working directory (for example `./mlx-community/whisper-small-mlx`) takes priority over the Hugging Face cache, so the **pinned revision is bypassed**. The result labels the model `local:whisper-small-mlx`, so it is not fully silent | Verified with a test directory | Separate local paths from repository IDs explicitly, e.g. a distinct parameter or a `./` prefix (Step 3.6 CLI design) |
+| M1 | Medium | A directory named like the repository ID relative to the working directory (for example `./mlx-community/whisper-small-mlx`) takes priority over the Hugging Face cache, so the **pinned revision is bypassed**. The result labels the model `local:whisper-small-mlx`, so it is not fully silent | Verified with a test directory | **Resolved (Step 3.6A):** separate repository (`model`, `revision`) and local (`model_path`) modes; repository IDs never consult the filesystem; regression test with a shadowing directory |
 | M2 | Medium | Decoding-window metrics are stored per segment and can be mistaken for sentence confidence | Measured in Step 3.3B | **Resolved (Step 3.5A):** excluded from the public transcript format; internal diagnostics only |
 | M3 | Medium | Weights are hash-verified at download but not at load time | Design review | Optional integrity check against the pinned SHA-256 (Step 3.9 or later) |
 | M4 | Medium | MLX keeps about 2.1 GiB of freed GPU buffers cached; long batches may hold large amounts of unified memory | Measured | Measure and set an MLX cache limit if needed (Step 3.9) |
 | L1 | Low | A non-finite end time (`inf`) passes validation; `NaN` is rejected | Verified | **Resolved (Step 3.4A):** timestamps and probabilities must be finite (type invariant) |
 | L2 | Low | Segments without words are accepted even though word timestamps are requested | Verified | **Resolved (Step 3.4A):** `segment_missing_words` error for speech text, `non_speech_segment` warning otherwise |
 | L3 | Low | Words outside their segment's time range are not detected (observed once in real output) | Measured | **Resolved (Step 3.4A):** `word_outside_segment` error, normalized within tolerance; the real case is handled |
-| L4 | Low | An optional import that fails with something other than `ImportError` (for example a broken native library) is not wrapped in `BackendUnavailableError`, so a raw exception reaches the caller | Verified with a simulated broken module | Wrap in the transcription CLI (Step 3.6) |
-| L5 | Low | A `revision` passed together with a local model directory is ignored without a warning | Design review | Reject or warn (Step 3.6) |
-| L6 | Low | The suggested download command always names `weights.npz`, which is wrong for custom models that only provide `weights.safetensors` | Design review | Adjust with the CLI (Step 3.6) |
+| L4 | Low | An optional import that fails with something other than `ImportError` (for example a broken native library) is not wrapped in `BackendUnavailableError`, so a raw exception reaches the caller | Verified with a simulated broken module | **Resolved (Step 3.6A):** `ImportError` and `OSError` are wrapped with path-free, actionable messages; programming defects, `KeyboardInterrupt` and `SystemExit` still propagate (tested) |
+| L5 | Low | A `revision` passed together with a local model directory is ignored without a warning | Design review | **Resolved (Step 3.6A):** rejected with `BackendConfigurationError` (CLI exit code 2) |
+| L6 | Low | The suggested download command always names `weights.npz`, which is wrong for custom models that only provide `weights.safetensors` | Design review | **Resolved (Step 3.6A):** exact files only for the pinned default; custom models get a repository download command and the list of required files, without guessing |
 
 Verified as correct: offline-only loading during inference, use of the pinned revision when no local override exists, preservation of the original audio, removal of temporary audio on success and failure, rejection of malformed backend output, redaction of local paths from errors, and base-package isolation from optional dependencies.
 
@@ -306,6 +306,6 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 | --- | --- |
 | 3.4 | Done in Step 3.4A: timestamp validation and normalization (L1–L3) |
 | 3.5 | Done in Step 3.5A: public transcript JSON schema (M2) |
-| 3.6 | Production transcription CLI (M1, L4–L6) |
+| 3.6 | Done in Step 3.6A: production CLI with `transcribe` and `validate` (M1, L4–L6) |
 | 3.8 | Linux CI validation of the Python package |
 | 3.9 | Accuracy comparison against reference transcripts, long-audio performance, memory benchmarking and MLX cache limits (M3, M4) |

@@ -451,8 +451,8 @@ def forbid_rename(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("rename/replace/move must never be used to publish output")
 
     for target in (
-        "audio_processor.preprocessing.os.rename",
-        "audio_processor.preprocessing.os.replace",
+        "os.rename",
+        "os.replace",
         "pathlib.Path.rename",
         "pathlib.Path.replace",
         "shutil.move",
@@ -476,7 +476,7 @@ def test_unsupported_hard_links_fail_closed(
     def no_links(src: Path, dst: Path) -> None:
         raise OSError(error_number, os.strerror(error_number))
 
-    monkeypatch.setattr("audio_processor.preprocessing.os.link", no_links)
+    monkeypatch.setattr("audio_processor.safe_output.os.link", no_links)
     fake.probe = [completed(ffprobe_json()), completed(TARGET_PROBE)]
     fake.convert = write_output
     output = tmp_path / "out.wav"
@@ -497,7 +497,7 @@ def test_other_link_failures_fail_closed_without_file_system_hint(
     def denied(src: Path, dst: Path) -> None:
         raise PermissionError(errno.EACCES, "Permission denied")
 
-    monkeypatch.setattr("audio_processor.preprocessing.os.link", denied)
+    monkeypatch.setattr("audio_processor.safe_output.os.link", denied)
     fake.probe = [completed(ffprobe_json()), completed(TARGET_PROBE)]
     fake.convert = write_output
     output = tmp_path / "out.wav"
@@ -520,7 +520,7 @@ def test_destination_created_while_hard_links_unsupported_is_never_overwritten(
         output.write_bytes(b"created concurrently")
         raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
 
-    monkeypatch.setattr("audio_processor.preprocessing.os.link", concurrent_writer_then_unsupported)
+    monkeypatch.setattr("audio_processor.safe_output.os.link", concurrent_writer_then_unsupported)
     fake.probe = [completed(ffprobe_json()), completed(TARGET_PROBE)]
     fake.convert = write_output
 

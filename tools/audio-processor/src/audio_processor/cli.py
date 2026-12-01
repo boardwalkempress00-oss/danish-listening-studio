@@ -4,22 +4,49 @@ Commands:
 
 - ``inspect``: show metadata for a supported audio file.
 - ``preprocess``: convert audio to mono, 16 kHz, signed 16-bit PCM WAV.
+- ``transcribe``: transcribe Danish audio into a public transcript JSON file.
+- ``validate``: validate a transcript JSON file against the public contract.
 
-Transcription and translation commands are added in later steps.
+Exit codes: 0 success; 1 processing or validation failure; 2 invalid arguments;
+130 interrupted (Ctrl-C), after temporary files have been removed.
+
+With ``--json``, stdout carries exactly one JSON execution summary (for exit codes 0, 1 and
+130); diagnostics and progress go to stderr. ``--quiet`` suppresses progress and the
+human-readable summary, but never errors or the JSON summary.
 """
 
+import json
+import time
+import uuid
+from enum import StrEnum
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, Literal
 
 import typer
+from pydantic import BaseModel, ConfigDict
 
 from audio_processor import __version__
-from audio_processor.errors import AudioProcessingError
+from audio_processor.errors import (
+    AudioProcessingError,
+    BackendConfigurationError,
+    InputFileError,
+)
+from audio_processor.mlx_backend import (
+    DEFAULT_MODEL_REPO,
+    DEFAULT_MODEL_REVISION,
+    MlxWhisperBackend,
+)
 from audio_processor.models import AudioMetadata
+from audio_processor.pipeline import transcribe_to_file
 from audio_processor.preprocessing import SUPPORTED_EXTENSIONS, preprocess_audio, probe_audio
+from audio_processor.public_transcript import PublicTranscript, loads, split_model_id
+from audio_processor.transcription import TranscriptionBackend
 
 PROG_NAME = "audio-processor"
 EXIT_PROCESSING_ERROR = 1
+EXIT_INTERRUPTED = 130
+SUMMARY_VERSION: Literal[1] = 1
+PROBABILITY_NOTE = "Word probabilities are model confidence, not measured accuracy."
 
 app = typer.Typer(
     name=PROG_NAME,
@@ -126,6 +153,333 @@ def preprocess_command(
         f"({out.sample_rate} Hz, {out.channels} channel, {out.codec_name}, "
         f"{out.duration_seconds:.3f} s)"
     )
+
+
+# --- Transcription ----------------------------------------------------------------------
+
+
+#: Backend constructor arguments and the CLI options that set them.
+_OPTION_FOR_PARAMETER = {
+    "model": "--model",
+    "revision": "--model-revision",
+    "model_path": "--model-path",
+}
+
+
+class Backend(StrEnum):
+    """Available transcription backends. Add new backends here and in create_backend()."""
+
+    MLX_WHISPER = "mlx-whisper"
+
+
+def create_backend(
+    backend: Backend, *, model: str | None, revision: str | None, model_path: Path | None
+) -> TranscriptionBackend:
+    """Construct the selected backend (no imports, model loading or downloads happen here).
+
+    Raises:
+        BackendConfigurationError: Incompatible or malformed model options.
+    """
+    if backend is Backend.MLX_WHISPER:
+        return MlxWhisperBackend(model, revision=revision, model_path=model_path)
+    raise BackendConfigurationError(f"Unsupported backend: {backend}")  # pragma: no cover
+
+
+class _TranscriptSummary(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    schema_version: str
+    transcript_id: str
+    language: str
+    duration_ms: int
+    segment_count: int
+    word_count: int
+
+
+class _ModelSummary(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    backend: str
+    model: str
+    model_revision: str | None
+
+
+class _TimestampSummary(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    status: str
+    warnings: int
+    normalization_actions_applied: int
+
+
+class _ErrorSummary(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: str
+    message: str
+
+
+class CommandSummary(BaseModel):
+    """Machine-readable execution summary written to stdout with ``--json`` (version 1)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    summary_version: Literal[1] = SUMMARY_VERSION
+    command: Literal["transcribe", "validate"]
+    status: Literal["succeeded", "failed", "interrupted", "valid", "invalid"]
+    input: str
+    output: str | None = None
+    processing_seconds: float | None = None
+    transcript: _TranscriptSummary | None = None
+    model: _ModelSummary | None = None
+    timestamps: _TimestampSummary | None = None
+    error: _ErrorSummary | None = None
+
+
+def _transcript_summary(transcript: PublicTranscript) -> _TranscriptSummary:
+    return _TranscriptSummary(
+        schema_version=transcript.schema_version,
+        transcript_id=transcript.transcript_id,
+        language=transcript.language,
+        duration_ms=transcript.duration_ms,
+        segment_count=len(transcript.segments),
+        word_count=sum(len(segment.words) for segment in transcript.segments),
+    )
+
+
+def _model_summary(backend: TranscriptionBackend) -> _ModelSummary:
+    model, revision = split_model_id(backend.model_id)
+    return _ModelSummary(backend=backend.name, model=model, model_revision=revision)
+
+
+def _error_summary(error: BaseException, message: str) -> _ErrorSummary:
+    return _ErrorSummary(type=type(error).__name__, message=message)
+
+
+def _emit_json(summary: CommandSummary) -> None:
+    document = summary.model_dump(mode="json")
+    typer.echo(json.dumps(document, ensure_ascii=False, sort_keys=True, allow_nan=False))
+
+
+def _progress(message: str, *, quiet: bool) -> None:
+    if not quiet:
+        typer.echo(message, err=True)
+
+
+def _validate_transcript_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    try:
+        return str(uuid.UUID(value))
+    except ValueError as error:
+        raise typer.BadParameter(
+            "must be a UUID, for example 7c9e6679-7425-40de-944b-e07fc1f90ae7",
+            param_hint="--transcript-id",
+        ) from error
+
+
+@app.command("transcribe")
+def transcribe_command(
+    input_path: Annotated[
+        Path, typer.Argument(metavar="INPUT", help=f"Danish audio file ({_SUPPORTED}).")
+    ],
+    output_path: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            metavar="OUTPUT",
+            help="Destination transcript .json file. Must not exist; its directory must exist.",
+        ),
+    ],
+    backend: Annotated[
+        Backend, typer.Option("--backend", help="Transcription backend.")
+    ] = Backend.MLX_WHISPER,
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            metavar="REPO_ID",
+            help=f"Hugging Face repository ID (owner/name) in the local cache. "
+            f"Default: {DEFAULT_MODEL_REPO}. Never a path; see --model-path.",
+        ),
+    ] = None,
+    model_revision: Annotated[
+        str | None,
+        typer.Option(
+            "--model-revision",
+            metavar="REVISION",
+            help=f"Repository revision (commit, branch or tag). Default for the default model: "
+            f"{DEFAULT_MODEL_REVISION[:12]}…; for other models: the cached main.",
+        ),
+    ] = None,
+    model_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--model-path",
+            metavar="DIR",
+            help="Local MLX Whisper model directory. Cannot be combined with --model or "
+            "--model-revision.",
+        ),
+    ] = None,
+    transcript_id: Annotated[
+        str | None,
+        typer.Option(
+            "--transcript-id",
+            metavar="UUID",
+            help="Transcript identifier. Default: derived from the transcript content.",
+        ),
+    ] = None,
+    quiet: Annotated[
+        bool, typer.Option("--quiet", "-q", help="Suppress progress and the summary text.")
+    ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print a machine-readable JSON summary to stdout.")
+    ] = False,
+) -> None:
+    """Transcribe Danish audio into a validated public transcript JSON file.
+
+    The audio is inspected, converted to 16 kHz mono, transcribed locally, its timestamps
+    validated and normalized, and the result published atomically without overwriting.
+    Models are never downloaded; download them explicitly first.
+    """
+    if model_path is not None and (model is not None or model_revision is not None):
+        raise typer.BadParameter(
+            "cannot be combined with --model or --model-revision", param_hint="--model-path"
+        )
+    canonical_id = _validate_transcript_id(transcript_id)
+    try:
+        engine = create_backend(
+            backend, model=model, revision=model_revision, model_path=model_path
+        )
+    except BackendConfigurationError as error:
+        option = _OPTION_FOR_PARAMETER.get(error.parameter or "", "--model")
+        raise typer.BadParameter(str(error), param_hint=option) from error
+
+    _progress(f"Transcribing {input_path.name} with {engine.model_id} ...", quiet=quiet)
+    started = time.perf_counter()
+    base: dict[str, Any] = {"command": "transcribe", "input": input_path.name}
+    try:
+        outcome = transcribe_to_file(input_path, output_path, engine, transcript_id=canonical_id)
+    except AudioProcessingError as error:
+        _report_failure(base, error, str(error), started, engine, as_json)
+        raise typer.Exit(code=EXIT_PROCESSING_ERROR) from error
+    except KeyboardInterrupt as error:
+        message = "Interrupted; no transcript was written and temporary files were removed."
+        _report_failure(base, error, message, started, engine, as_json, status="interrupted")
+        raise typer.Exit(code=EXIT_INTERRUPTED) from error
+
+    transcript_summary = _transcript_summary(outcome.transcript)
+    model_summary = _ModelSummary(**outcome.transcript.transcription.model_dump())
+    timestamp_summary = _TimestampSummary(
+        status=outcome.timestamp_status.value,
+        warnings=outcome.timestamp_warnings,
+        normalization_actions_applied=outcome.normalization_actions_applied,
+    )
+    if as_json:
+        _emit_json(
+            CommandSummary(
+                **base,
+                status="succeeded",
+                output=output_path.name,
+                processing_seconds=round(outcome.processing_seconds, 3),
+                transcript=transcript_summary,
+                model=model_summary,
+                timestamps=timestamp_summary,
+            )
+        )
+    elif not quiet:
+        typer.echo(
+            "\n".join(
+                [
+                    f"Transcribed {input_path.name} -> {output_path.name}",
+                    *_summary_lines(transcript_summary),
+                    f"  Timestamps:       {timestamp_summary.status} "
+                    f"({timestamp_summary.normalization_actions_applied} boundary "
+                    f"adjustment(s), {timestamp_summary.warnings} warning(s))",
+                    f"  Model:            {_describe_model(model_summary)}",
+                    f"  Processing time:  {outcome.processing_seconds:.2f} s",
+                    PROBABILITY_NOTE,
+                ]
+            )
+        )
+
+
+def _summary_lines(transcript: _TranscriptSummary) -> list[str]:
+    return [
+        f"  Schema version:   {transcript.schema_version}",
+        f"  Transcript ID:    {transcript.transcript_id}",
+        f"  Segments / words: {transcript.segment_count} / {transcript.word_count}",
+        f"  Audio duration:   {transcript.duration_ms / 1000:.3f} s",
+    ]
+
+
+def _describe_model(model: _ModelSummary) -> str:
+    revision = f" @ {model.model_revision[:12]}" if model.model_revision else ""
+    return f"{model.backend}, {model.model}{revision}"
+
+
+def _report_failure(
+    base: dict[str, Any],
+    error: BaseException,
+    message: str,
+    started: float,
+    engine: TranscriptionBackend,
+    as_json: bool,
+    status: Literal["failed", "interrupted"] = "failed",
+) -> None:
+    typer.echo(f"Error: {message}", err=True)
+    if as_json:
+        _emit_json(
+            CommandSummary(
+                **base,
+                status=status,
+                processing_seconds=round(time.perf_counter() - started, 3),
+                model=_model_summary(engine),
+                error=_error_summary(error, message),
+            )
+        )
+
+
+# --- Validation --------------------------------------------------------------------------
+
+
+@app.command("validate")
+def validate_command(
+    input_path: Annotated[
+        Path, typer.Argument(metavar="INPUT", help="Transcript JSON file to validate.")
+    ],
+    quiet: Annotated[
+        bool, typer.Option("--quiet", "-q", help="Suppress the summary text.")
+    ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print a machine-readable JSON summary to stdout.")
+    ] = False,
+) -> None:
+    """Validate a transcript JSON file against the public transcript contract.
+
+    Checks the schema version, standard JSON (no NaN or Infinity), every field and the
+    timestamp relationships. Uses the Python contract implementation, which contract tests
+    keep consistent with the canonical JSON Schema.
+    """
+    base: dict[str, Any] = {"command": "validate", "input": input_path.name}
+    try:
+        if not input_path.is_file():
+            raise InputFileError(f"Transcript file not found: {input_path.name}")
+        transcript = loads(input_path.read_bytes())
+    except AudioProcessingError as error:
+        typer.echo(f"Error: {error}", err=True)
+        if as_json:
+            _emit_json(
+                CommandSummary(**base, status="invalid", error=_error_summary(error, str(error)))
+            )
+        raise typer.Exit(code=EXIT_PROCESSING_ERROR) from error
+
+    details = _transcript_summary(transcript)
+    if as_json:
+        _emit_json(CommandSummary(**base, status="valid", transcript=details))
+    elif not quiet:
+        typer.echo("\n".join([f"Valid transcript {input_path.name}", *_summary_lines(details)]))
 
 
 def main() -> None:

@@ -9,12 +9,14 @@ from audio_processor.ffmpeg import MAX_ERROR_DETAIL_CHARS, file_url, redact_path
 from audio_processor.models import AudioMetadata, FfprobeStream
 
 
+@pytest.mark.security
 def test_file_url_is_absolute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 
     assert file_url(Path("-dash name.wav")) == f"file:{tmp_path.resolve()}/-dash name.wav"
 
 
+@pytest.mark.security
 def test_redact_paths_replaces_all_path_forms(tmp_path: Path) -> None:
     path = tmp_path / "private" / "lyd æ.mp3"
     text = f"{path}: error\nfile:{path.resolve()}: error\n{path.resolve()}"

@@ -336,9 +336,24 @@ uv run --locked pytest --cov=audio_processor --cov-report=term-missing --cov-fai
 uv build                                     # build sdist and wheel into dist/
 ```
 
-Tests that need FFmpeg generate short synthetic sine-tone audio in pytest's temporary directories and are skipped automatically when FFmpeg is not installed. Failure scenarios use mocked subprocess responses and run without FFmpeg. No audio fixtures are stored in the repository.
+Test selection with markers (a plain `pytest` run always selects everything):
 
-Transcription tests use mocked backends and fake `mlx_whisper`, `huggingface_hub` and `numpy` modules. They need no model weights, GPU or network access, and run on Linux. The test session sets `HF_HUB_OFFLINE=1`. One test imports the real MLX Whisper package; it runs only when the `mlx` extra is installed on Apple Silicon (`uv run --locked --extra mlx pytest`) and is skipped otherwise.
+```bash
+uv run --locked pytest -m "not ffmpeg and not subprocess and not mlx"   # fast unit tests (~0.5 s)
+uv run --locked pytest -m "ffmpeg or subprocess or contract"            # integration and contract
+uv run --locked pytest -m security                                      # security regressions
+AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 uv run --locked pytest                 # fail if FFmpeg is missing (CI)
+```
+
+- **No stored fixtures:** tests that need FFmpeg (marker `ffmpeg`) generate short synthetic sine-tone audio in pytest's temporary directories. They are skipped when FFmpeg is missing, unless `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1` is set, which turns that into an error. No audio fixtures are stored in the repository.
+- **Mocked failure scenarios:** they use mocked subprocess responses and run without FFmpeg.
+- **Transcription tests:** they use mocked backends and fake `mlx_whisper`, `huggingface_hub` and `numpy` modules, so they need no model weights, GPU or network access, and run on Linux. One test (marker `mlx`) imports the real MLX Whisper package; it runs only when the `mlx` extra is installed on Apple Silicon.
+- **Session safeguards:**
+  - Hugging Face access is offline and redirected to an empty temporary cache.
+  - In-process network access is blocked.
+  - Writes into the repository, and leaked environment or working-directory changes, fail the run.
+
+Markers, isolation guarantees, mutation-testing results and the proposed CI gates: [Testing strategy](../../docs/architecture/testing-strategy.md).
 
 ## Dependencies
 

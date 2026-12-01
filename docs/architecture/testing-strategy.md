@@ -1,0 +1,257 @@
+# Testing Strategy
+
+How the audio processor is tested, how tests are organized and isolated, and which quality gates are proposed for CI.
+
+> **Status (Step 3.7A, after final review):** 420 automated tests with 100% line and branch coverage. Locally verified on macOS arm64 only. Linux compatibility has been assessed **statically**, not executed. CI does not run these tests yet; the proposed gates are in [section 10](#10-proposed-step-38-quality-gates).
+
+Related: [CI architecture and repository governance](ci-governance.md), [Transcription engine](transcription-engine.md), [Transcript data contract](transcript-data-contract.md), [Audio processor CLI runbook](../runbooks/audio-processor-cli.md).
+
+## 1. Testing pyramid
+
+```text
+                    ┌───────────────────────────────┐
+                    │ Manual real-model E2E          │  real MLX inference on a private
+                    │ (Steps 3.3B–3.6A, not in CI)   │  Danish sample; never automated
+                    ├───────────────────────────────┤
+                    │ Platform-specific: mlx (1)     │  Apple Silicon + MLX extra only
+                    ├───────────────────────────────┤
+                    │ Integration: ffmpeg (55),      │  real FFmpeg on synthetic audio,
+                    │ subprocess (3)                 │  child Python interpreters
+                    ├───────────────────────────────┤
+                    │ Unit (361), including contract │  pure Python, fakes, no external
+                    │ (72) and most security (56)    │  tools; about 0.5 s
+                    └───────────────────────────────┘
+```
+
+| Level | What it verifies | External dependencies |
+| --- | --- | --- |
+| Unit | Logic of each module: timestamps, contract, safe output, backend configuration, CLI argument handling. Fakes replace FFmpeg, MLX and the Hugging Face hub | None |
+| Integration | Real FFmpeg/FFprobe conversions and probes on generated sine tones; the pipeline and CLI end to end with a mocked recognition backend; installed entry points and import isolation in child interpreters | FFmpeg (55 tests), Python subprocess (3 tests) |
+| Platform-specific | The real `mlx_whisper` package imports and reports a missing model, without any weights | MLX extra on Apple Silicon (1 test) |
+| End-to-end with a real model | Actual Danish transcription with the pinned Whisper model through the real CLI | Model weights, private audio. **Manual only** (results in the runbook and engine docs) |
+
+## 2. Test inventory
+
+Counts are actual collected test cases (parametrized cases counted individually). They were collected with a temporary pytest plugin that recorded each test's fixtures, markers and use of fakes or subprocesses.
+
+| File | Tests | Classification |
+| --- | --- | --- |
+| `test_timestamps.py` | 58 | Unit: validation and normalization rules |
+| `test_transcript_contract.py` | 72 | Contract: schema ↔ Python parity, valid and invalid corpora |
+| `test_public_transcript.py` | 42 | Unit (41) and integration (1): export, rounding, identifiers, serialization, privacy |
+| `test_safe_output.py` | 16 | Unit, security: atomic no-overwrite publication, interruption boundary, publication recording |
+| `test_mlx_backend.py` | 60 | Unit (58, fake modules), subprocess (1), mlx (1): model selection, offline resolution, dependency errors |
+| `test_preprocessing_failures.py` | 40 | Unit with a fake `subprocess.run`: FFmpeg failure modes, timeouts, publication |
+| `test_preprocessing_integration.py` | 24 | Integration (FFmpeg): all formats, tricky file names, corrupted input |
+| `test_transcription.py` | 21 | Unit (12) and integration (9): engine with a mocked backend |
+| `test_pipeline.py` | 2 | Integration: end-to-end pipeline function |
+| `test_ffmpeg_and_models.py` | 10 | Unit: path redaction, metadata models |
+| `test_cli.py` | 14 | CLI: help, version, exit codes; 2 subprocess |
+| `test_cli_commands.py` | 11 | CLI: inspect and preprocess; 5 FFmpeg |
+| `test_cli_transcribe.py` | 34 | CLI: transcribe (mocked backend); 14 FFmpeg |
+| `test_cli_validate.py` | 16 | CLI: validate |
+| **Total** | **420** | |
+
+Overlapping classifications (by marker):
+
+| Marker | Tests | Overlaps |
+| --- | --- | --- |
+| `ffmpeg` | 55 | 19 are also `cli`, 21 also `security` |
+| `subprocess` | 3 | none with `ffmpeg` |
+| `mlx` | 1 | none |
+| `contract` | 72 | all are fast unit-level tests |
+| `cli` | 75 | spans unit and integration |
+| `security` | 77 | 56 fast, 21 need FFmpeg; 12 are CLI tests |
+| none of `ffmpeg`, `subprocess`, `mlx` | 361 | the fast suite |
+
+`ffmpeg`, `subprocess` and `mlx` partition the external dependencies: 361 + 55 + 3 + 1 = 420.
+
+At the start of Step 3.7A there were 411 tests, 52 of them FFmpeg-dependent. Step 3.7A added 4 tests (1 FFmpeg), giving 415 and 53. The final review replaced 1 FFmpeg interruption test with 3 more precise ones and added 3 `safe_output` cases, giving 420 and 55.
+
+## 3. Markers and commands
+
+Markers are registered in `pyproject.toml`, and `--strict-markers` rejects unknown ones. `ffmpeg` is applied automatically to any test that uses the synthetic-audio fixtures (`make_audio`, `real_tools`, `audio`), so new FFmpeg tests cannot be misclassified. A plain `pytest` run selects **all** tests: markers only narrow a selection when `-m` is given.
+
+| Marker | Meaning |
+| --- | --- |
+| `ffmpeg` | Needs FFmpeg/FFprobe (integration) |
+| `subprocess` | Starts a separate Python interpreter |
+| `mlx` | Needs the MLX extra on Apple Silicon |
+| `contract` | Checks the canonical JSON Schema against the Python contract |
+| `cli` | Exercises the command-line interface |
+| `security` | Regression test for a safety, integrity or privacy guarantee |
+
+Run from `tools/audio-processor/`:
+
+| Purpose | Command |
+| --- | --- |
+| Complete base suite | `uv run --locked pytest` |
+| Fast unit tests (about 0.5 s) | `uv run --locked pytest -m "not ffmpeg and not subprocess and not mlx"` |
+| Integration and contract tests | `uv run --locked pytest -m "ffmpeg or subprocess or contract"` |
+| Security regressions | `uv run --locked pytest -m security` |
+| Platform-specific (Apple Silicon) | `uv sync --locked --extra mlx && AUDIO_PROCESSOR_REQUIRE_MLX=1 uv run --locked --extra mlx pytest -m mlx` |
+| Coverage report (terminal and HTML) | `uv run --locked pytest --cov=audio_processor --cov-report=term-missing --cov-report=html:test-results/htmlcov` |
+| Intended Linux CI suite | See [section 9](#9-ci-execution-rehearsal-and-commands) |
+
+## 4. Isolation and reproducibility
+
+Safeguards in `tests/conftest.py`:
+
+| Guarantee | Mechanism | Verified by |
+| --- | --- | --- |
+| No model downloads; real model cache untouched | `HF_HUB_OFFLINE=1`; `HF_HOME` and `HF_HUB_CACHE` point to an empty temporary directory for the session (restored and removed afterwards); the backend also uses `local_files_only=True` | Probe test |
+| No network access (in-process) | Python-level IPv4/IPv6 `connect`, `create_connection` and `getaddrinfo` are blocked and recorded. Any attempt, even if the code swallows the error, fails the session | Probe tests: a direct attempt and a swallowed DNS lookup |
+| No writes into the repository | Before/after comparison of every repository file's path, size and nanosecond modification time (ignoring caches, `.venv`, `dist`, `test-results`, `.coverage*`). Any created, removed or **modified** file fails the session | Probe tests: a created file, and an existing file modified in place |
+| No leaked environment or working-directory changes | Autouse fixture compares `os.environ` and the working directory before and after each test, fails the test and restores the state | Probe tests |
+| No silent loss of FFmpeg tests | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1` makes missing FFmpeg a session error (exit 4) instead of skipped tests (52 at the time of the check, 55 now) | Run with FFmpeg removed from `PATH` |
+| No dependence on private data or model weights | Audio is generated in `tmp_path`; transcripts are synthetic; no test reads `data/` or model weights | Code review; repository guard |
+| Order independence | Full suite passed in normal order, reversed, three shuffle seeds and file by file, with `RuntimeWarning` treated as an error | Temporary ordering plugin (not committed) |
+| Determinism | Fixed seeds for property-style tests; no `sleep`; no timing-sensitive assertions (only `processing_seconds > 0`) | Code review |
+
+**Enforcement boundary.** The network guard covers Python code running in the test process. It does **not** cover:
+
+- **FFmpeg/FFprobe subprocesses.** They receive only local `file:` URLs, so they have no network inputs, but this is not enforced.
+- **Child Python interpreters.** Three tests run `--version`, `-m audio_processor` and an import check; they do no I/O.
+- **Native libraries that open sockets directly.**
+
+Full network isolation would require an OS-level sandbox or a network-less container, which is not used. In CI, the runner has network access for setup steps; the tests themselves do not use it.
+
+The **repository write guard** has its own limits:
+
+- **Repository tree only:** it does not see writes elsewhere, such as the home directory or system temporary directories. Tests write only to pytest's `tmp_path`, and the Hugging Face cache is redirected to a session temporary directory.
+- **Metadata only:** it compares size and modification time and never reads file contents, so private files in `data/` are never opened. A write that restores both the original size and the modification time (for example with `os.utime`) would not be detected.
+- **End of session:** it reports at the end of the session, not per test.
+
+## 5. Unit, integration and end-to-end boundaries
+
+- **Unit tests** use fakes deliberately:
+  - a fake `subprocess.run` for FFmpeg failure modes that cannot be produced on demand (timeouts, odd exit codes, malformed JSON);
+  - fake `mlx_whisper`, `numpy` and `huggingface_hub` modules, so MLX behaviour is testable on Linux without weights;
+  - a fake recognition backend for the engine and CLI.
+- **Each fake is complemented by a real integration test** where one is possible:
+  - FFmpeg: 53 tests with the real executables;
+  - the real `mlx_whisper` import (1 test);
+  - the real file system for hard links, symlinks and Unicode names.
+- **What no automated test covers:** real MLX inference. The recognition backend's output parsing is tested with recorded-shape fake results, and real inference was validated manually (Steps 3.3B–3.6A: byte-identical output across runs).
+
+## 6. Regression protection and mutation testing
+
+Critical guarantees and the tests that protect them:
+
+| Guarantee | Protected by |
+| --- | --- |
+| Atomic no-overwrite publication, concurrent conflicts, unsupported file systems | `test_safe_output.py`, `test_preprocessing_failures.py`, `test_preprocessing_integration.py`, `test_cli_transcribe.py` |
+| Temporary-file cleanup, including interruption before and after publication | `test_safe_output.py`, `test_cli_transcribe.py`, `test_transcription.py` |
+| Repository-ID shadowing (M1), explicit revisions, offline resolution | `test_mlx_backend.py` |
+| Invalid timestamps rejected; fail-closed export | `test_timestamps.py`, `test_public_transcript.py`, `test_cli_transcribe.py` |
+| Schema ↔ Python contract consistency | `test_transcript_contract.py` |
+| Private data exclusion, path redaction | `test_public_transcript.py`, `test_ffmpeg_and_models.py`, `test_preprocessing_failures.py`, `test_cli_transcribe.py` |
+| Machine-readable output and exit codes | `test_cli_transcribe.py`, `test_cli_validate.py`, `test_cli.py` |
+
+**Interruption at the publication boundary.** Before the hard link is created, an interruption leaves no destination and no temporary file. After the link, the destination is complete (it was written, flushed and validated before linking); only the temporary link is removed. Both cases are tested.
+
+The CLI (exit code 130) claims a published output **only** when this run recorded its own publication: `write_new_file` calls `on_published` immediately after the link exists. A destination that merely exists is never claimed, because another process may have created it. That case, and an interruption between linking and recording, are reported as "did not confirm publication". The final review found and fixed this defect; the regression test simulates another process creating the destination.
+
+**Mutation testing (Step 3.7A).** A temporary harness, not committed, copied the code to a scratch directory and applied one defect at a time. The working tree was verified unchanged afterwards. Results:
+
+| Mutation | Result | Failing tests |
+| --- | --- | --- |
+| Publish with `os.replace` (overwrites) | Detected | 16 |
+| Remove the early "destination exists" check | Detected | 2 |
+| Skip temporary-file cleanup | Detected | 12 |
+| Bypass timestamp validation (always produce normalized output) | Detected | 12 |
+| Export raw instead of normalized segments | Detected | 17 |
+| Let a local directory override a repository ID | Detected | 2 |
+| Allow model downloads (`local_files_only=False`) | Detected | 3 |
+| Accept unknown public transcript fields | Detected | 11 |
+| Skip relational contract invariants | Detected | 12 |
+| Accept a newer minor schema version | Detected | 2 |
+| Accept `NaN` in transcript JSON | Detected | 5 |
+| Truncate instead of round milliseconds | Detected | 44 |
+| `transcribe` exits 0 on a processing failure | Detected | 12 |
+| `validate` exits 0 on an invalid transcript | Detected | 10 |
+| Disable path redaction | Detected | 3 |
+| Run FFmpeg with `shell=True` | Detected | 41 |
+
+16 of 16 mutations were detected. The first `shell=True` attempt mutated a comment instead of the argument (a harness error), and was re-run correctly.
+
+In the final review, a 17th mutation reintroduced the defective "destination exists, so it was published" logic in the CLI. It was detected by 2 tests.
+
+## 7. Coverage policy
+
+- **Thresholds:** branch coverage is on (`[tool.coverage.run] branch = true`), and `fail_under = 90` stays the minimum. Current coverage is 100% (1,050 statements, 228 branches).
+- **Exclusions:** there are two `# pragma: no cover` lines, both justified:
+  - the `PackageNotFoundError` fallback, which is only reachable when running from an uninstalled tree;
+  - the unreachable `else` branch of the exhaustive backend enum.
+
+  The `if TYPE_CHECKING:` exclusion pattern currently matches nothing.
+- **Is 100% meaningful?** Mutation testing shows the critical lines are asserted, not just executed. Coverage is not a goal in itself: tests were added only for real gaps, and the threshold is not raised to 100%, so legitimate refactoring is not blocked.
+- **Limits of coverage:** it cannot show the quality of real recognition, or behaviour on Linux, other FFmpeg versions or other file systems.
+
+## 8. Linux CI prerequisites (static assessment)
+
+No Linux environment was available locally; Docker was not running and was not started. This section is an assessment, not an execution result.
+
+| Requirement | Plan |
+| --- | --- |
+| Runner | `ubuntu-24.04` |
+| Python | 3.12.13 from `.python-version`, installed by uv |
+| uv | `astral-sh/setup-uv`, pinned to a commit SHA, with a pinned uv version and caching keyed on `uv.lock` |
+| FFmpeg/FFprobe | `sudo apt-get install --yes --no-install-recommends ffmpeg` (Ubuntu 24.04 provides FFmpeg 6.1; local tests used 9.1) |
+| Environment | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1`, `PYTHONUTF8=1`. Do **not** set `AUDIO_PROCESSOR_REQUIRE_MLX` |
+| MLX | Not installed; the extra has no Linux dependencies, and the `mlx` test is skipped (1 expected skip) |
+| Timeouts | Job `timeout-minutes: 15`; tests have per-subprocess timeouts (≤ 60 s) |
+| Artifacts | `test-results/junit.xml` and `test-results/coverage.xml`, uploaded with a pinned `actions/upload-artifact` |
+| Caching | uv's download cache only; never cache `.venv` |
+
+Residual risks, to be confirmed by the first CI run:
+
+- **FFmpeg version differences:** encoder availability (`libmp3lame`, `aac`, `flac`, `ipod`/`adts` muxers) and the "estimating duration from bitrate" warning for raw AAC are expected in Ubuntu's FFmpeg 6.1, but untested.
+- **Untested on Linux:** hard-link and symlink behaviour on ext4 is expected to match APFS, but untested. Rich-formatted help output with a different terminal environment should be unaffected, because the tests set `COLUMNS`, `NO_COLOR` and `TERM`.
+- **Tests need the full repository:** they read the shared schema from `packages/shared`, so they cannot run from the sdist alone.
+
+## 9. CI execution rehearsal and commands
+
+Rehearsed locally in the base environment (no MLX) on macOS arm64, with `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 PYTHONUTF8=1`, from `tools/audio-processor/`:
+
+| Step | Command | Exit | Duration |
+| --- | --- | --- | --- |
+| Sync | `uv sync --locked` | 0 | 0.03 s (warm cache) |
+| Lock check | `uv lock --check` | 0 | 0.02 s |
+| Lint | `uv run --locked ruff check .` | 0 | 0.06 s |
+| Format | `uv run --locked ruff format --check .` | 0 | 0.03 s |
+| Types | `uv run --locked mypy src tests` | 0 | 0.22 s (warm mypy cache) |
+| Tests | `uv run --locked pytest --cov=audio_processor --cov-report=term-missing --cov-report=xml:test-results/coverage.xml --junitxml=test-results/junit.xml --cov-fail-under=90` | 0 | 6.63 s (415 tests: 414 passed, 1 skipped) |
+| Build | `uv build` | 0 | 0.41 s |
+| Wheel smoke | `uv run --isolated --no-project --with ./dist/danish_audio_processor-0.1.0-py3-none-any.whl audio-processor --version` | 0 | 0.68 s |
+| Wheel smoke | `… audio-processor validate ../../packages/shared/schemas/examples/transcript.v1.minimal.json --json` | 0 | 0.24 s |
+
+The only skip is `test_real_mlx_whisper_imports_and_missing_model_is_reported` (MLX extra not installed), which is expected and intended. These figures are from the Step 3.7A rehearsal (415 tests). After the final review, the same test command runs 420 tests (419 passed, 1 skipped) in about 6.2 s. Durations are local warm-cache measurements; CI will be slower because it installs uv, Python, dependencies and FFmpeg.
+
+**Artifacts:** `test-results/junit.xml` (JUnit XML, 415 tests) and `test-results/coverage.xml` (Cobertura, line rate 1.0, branch rate 1.0). `test-results/`, `dist/` and `.coverage` are ignored by the root `.gitignore`.
+
+## 10. Proposed Step 3.8 quality gates
+
+Add a Python job to the existing `CI` workflow and list it in the `CI Quality Gate` job's `needs`. The gate evaluates `needs` dynamically, so no ruleset change is required ([ADR 0005](adr/0005-ci-quality-gate.md)).
+
+| Gate | Command | Blocks merge |
+| --- | --- | --- |
+| Dependency lock | `uv lock --check`, `uv sync --locked` | Yes |
+| Lint and format | `ruff check .`, `ruff format --check .` | Yes |
+| Strict typing | `mypy src tests` | Yes |
+| Tests, FFmpeg required | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 pytest …` with branch coverage ≥ 90% | Yes |
+| Package | `uv build` and the installed-wheel smoke test | Yes |
+| Reports | Upload `test-results/` | No (diagnostic) |
+
+The MLX test and real-model end-to-end runs remain local, opt-in checks on Apple Silicon.
+
+## 11. Known limitations
+
+- **Not run on Linux yet:** Linux behaviour is assessed, not executed.
+- **Partial network guard:** it covers in-process Python only (section 4).
+- **No automated real-model test:** real inference quality and performance are validated manually only.
+- **Mutation testing not repeatable:** it was a one-off controlled exercise, not a permanent framework.
+- **Implementation coupling:**
+  - some tests patch `audio_processor.safe_output.os.link`, because the hard link is the mechanism under test;
+  - one regression test inspects a private attribute (`_model_dir`) to show which directory was resolved;
+  - the fake subprocess dispatches on the executable name.

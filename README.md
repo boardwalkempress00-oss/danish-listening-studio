@@ -86,7 +86,7 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 - [ADR 0004 — Environment isolation](docs/architecture/adr/0004-environment-isolation.md)
 - [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](docs/architecture/adr/0005-ci-quality-gate.md)
 
-The local transcription command line tool is documented in the [audio processor CLI runbook](docs/runbooks/audio-processor-cli.md). The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
+How the code is tested, and the proposed CI quality gates, are described in [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md). The local transcription command line tool is documented in the [audio processor CLI runbook](docs/runbooks/audio-processor-cli.md). The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
 
 CI and branch governance are documented in [docs/architecture/ci-governance.md](docs/architecture/ci-governance.md), with fixes for common failures in the [CI troubleshooting runbook](docs/runbooks/ci-troubleshooting.md).
 

@@ -13,6 +13,8 @@ from audio_processor.safe_output import (
     write_new_file,
 )
 
+pytestmark = pytest.mark.security
+
 
 def leftovers(directory: Path) -> list[Path]:
     return sorted(directory.glob(".*.partial*"))
@@ -49,6 +51,76 @@ def test_interruption_during_write_cleans_up(tmp_path: Path) -> None:
 
     with pytest.raises(KeyboardInterrupt):
         write_new_file(tmp_path / "out.json", b"x", validate=interrupt)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_on_published_is_called_once_after_the_link_exists(tmp_path: Path) -> None:
+    destination = tmp_path / "out.json"
+    observed: list[bytes] = []
+
+    write_new_file(
+        destination, b"done", on_published=lambda: observed.append(destination.read_bytes())
+    )
+
+    assert observed == [b"done"]
+
+
+@pytest.mark.parametrize("failure", ["rejected-content", "destination-appeared"])
+def test_on_published_is_not_called_when_nothing_was_published(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, failure: str
+) -> None:
+    destination = tmp_path / "out.json"
+    calls: list[None] = []
+
+    def reject(_: bytes) -> None:
+        raise ValueError("invalid")
+
+    if failure == "destination-appeared":
+        destination.write_bytes(b"someone else")
+
+    with pytest.raises((ValueError, OutputExistsError)):
+        write_new_file(
+            destination,
+            b"mine",
+            validate=reject if failure == "rejected-content" else None,
+            on_published=lambda: calls.append(None),
+        )
+
+    assert calls == []
+
+
+def test_interruption_after_publication_leaves_complete_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The boundary: once the hard link exists, the destination holds the complete content."""
+    destination = tmp_path / "out.json"
+    real_link = os.link
+
+    def link_then_interrupt(source: Path, target: Path) -> None:
+        real_link(source, target)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("audio_processor.safe_output.os.link", link_then_interrupt)
+
+    with pytest.raises(KeyboardInterrupt):
+        write_new_file(destination, b"complete content")
+
+    assert destination.read_bytes() == b"complete content"
+    assert destination.stat().st_nlink == 1  # temporary link removed
+    assert leftovers(tmp_path) == []
+
+
+def test_interruption_while_writing_leaves_no_destination(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def interrupted_fsync(descriptor: int) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("audio_processor.safe_output.os.fsync", interrupted_fsync)
+
+    with pytest.raises(KeyboardInterrupt):
+        write_new_file(tmp_path / "out.json", b"partial")
 
     assert list(tmp_path.iterdir()) == []
 

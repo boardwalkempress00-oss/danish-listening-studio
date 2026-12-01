@@ -6,14 +6,13 @@ performing AI inference. Transcription results here are mocked.
 """
 
 import array
-import importlib.util
 import json
 import subprocess
 import sys
 import wave
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -208,6 +207,7 @@ def test_constructing_the_backend_imports_nothing(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.usefixtures("fake_mlx")
+@pytest.mark.security
 def test_local_model_directory_is_used_and_not_exposed(tmp_path: Path) -> None:
     model_dir = make_model_dir(tmp_path / "private models", weights="weights.safetensors")
     backend = MlxWhisperBackend(model_path=model_dir)
@@ -219,6 +219,7 @@ def test_local_model_directory_is_used_and_not_exposed(tmp_path: Path) -> None:
 
 
 @pytest.mark.usefixtures("fake_mlx")
+@pytest.mark.security
 def test_cached_repository_is_resolved_offline_with_pinned_revision(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -238,6 +239,21 @@ def test_cached_repository_is_resolved_offline_with_pinned_revision(
 
 
 @pytest.mark.usefixtures("fake_mlx")
+def test_explicit_revision_overrides_pinned_default(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    hub = FakeHub(make_model_dir(tmp_path))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    backend = MlxWhisperBackend(revision="refs/pr/1")
+
+    backend.prepare()
+
+    assert hub.calls[0]["repo_id"] == DEFAULT_MODEL_REPO
+    assert hub.calls[0]["revision"] == "refs/pr/1"
+    assert backend.model_id == f"{DEFAULT_MODEL_REPO}@refs/pr/1"
+
+
+@pytest.mark.usefixtures("fake_mlx")
 def test_custom_repository_uses_cached_main_without_default_revision(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -252,6 +268,7 @@ def test_custom_repository_uses_cached_main_without_default_revision(
 
 
 @pytest.mark.usefixtures("fake_mlx")
+@pytest.mark.security
 def test_uncached_model_fails_without_download_or_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -327,6 +344,7 @@ def test_download_command_for_other_models_does_not_guess_files(
 # --- Transcription with mocked inference ----------------------------------------------------
 
 
+@pytest.mark.security
 def test_transcribe_passes_danish_transcription_settings(
     fake_mlx: FakeMlxWhisper, tmp_path: Path
 ) -> None:
@@ -358,6 +376,7 @@ def test_transcribe_passes_danish_transcription_settings(
     ]
 
 
+@pytest.mark.security
 def test_inference_failure_is_wrapped_without_details(
     monkeypatch: pytest.MonkeyPatch, fake_mlx: FakeMlxWhisper, tmp_path: Path
 ) -> None:
@@ -424,12 +443,8 @@ def test_unreadable_audio_is_rejected(tmp_path: Path) -> None:
 
 # --- Real optional dependency (only where installed) ----------------------------------------
 
-HAS_MLX = (
-    mlx_backend.is_supported_platform() and importlib.util.find_spec("mlx_whisper") is not None
-)
 
-
-@pytest.mark.skipif(not HAS_MLX, reason="MLX Whisper extra not installed on Apple Silicon")
+@pytest.mark.mlx
 def test_real_mlx_whisper_imports_and_missing_model_is_reported() -> None:
     """Imports the real optional backend; uses an uncached revision so nothing can load."""
     backend = MlxWhisperBackend(DEFAULT_MODEL_REPO, revision="0" * 40)
@@ -440,6 +455,7 @@ def test_real_mlx_whisper_imports_and_missing_model_is_reported() -> None:
     assert "mlx_whisper" in sys.modules
 
 
+@pytest.mark.subprocess
 def test_base_package_does_not_require_optional_dependencies() -> None:
     """Import every module in a fresh interpreter with the optional packages blocked."""
     code = (
@@ -460,7 +476,6 @@ def test_base_package_does_not_require_optional_dependencies() -> None:
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.strip() == "ok"
-    assert SimpleNamespace(ok=True).ok
 
 
 def test_prepared_backend_is_reused_across_transcriptions(
@@ -498,6 +513,7 @@ def test_incomplete_preparation_is_reported(
 
 
 @pytest.mark.usefixtures("fake_mlx")
+@pytest.mark.security
 def test_local_directory_named_like_default_repository_cannot_override_pinned_model(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -520,6 +536,7 @@ def test_local_directory_named_like_default_repository_cannot_override_pinned_mo
 
 
 @pytest.mark.usefixtures("fake_mlx")
+@pytest.mark.security
 def test_existing_directory_given_as_repository_is_still_a_repository(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -536,6 +553,7 @@ def test_existing_directory_given_as_repository_is_still_a_repository(
     [{"model": "a/b"}, {"revision": "main"}, {"model": "a/b", "revision": "main"}],
     ids=["with-model", "with-revision", "with-both"],
 )
+@pytest.mark.security
 def test_local_model_path_rejects_repository_options(
     tmp_path: Path, arguments: dict[str, str]
 ) -> None:
@@ -623,6 +641,7 @@ def broken_module(
     ],
     ids=["native-library-oserror", "broken-importerror", "missing-submodule"],
 )
+@pytest.mark.security
 def test_broken_optional_dependency_is_reported_without_paths(
     broken_module: Callable[[str], None], body: str, match: str
 ) -> None:
@@ -643,6 +662,7 @@ def test_broken_optional_dependency_is_reported_without_paths(
         ("raise SystemExit(3)", SystemExit),
     ],
 )
+@pytest.mark.security
 def test_unrelated_errors_and_interrupts_are_not_swallowed(
     broken_module: Callable[[str], None], body: str, expected: type[BaseException]
 ) -> None:

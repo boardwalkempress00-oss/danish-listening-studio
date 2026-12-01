@@ -242,7 +242,7 @@ Documented here and intentionally **not implemented** in this step.
 | --- | --- |
 | Dependabot | Version updates for `github-actions` (and later npm/Python) so pins do not go stale; Dependabot security updates are currently disabled |
 | Release signature and provenance verification | Verify tool signatures or build attestations in addition to checksums |
-| Application-specific CI | Type-checking, Vitest, Pytest, Playwright, builds and dependency vulnerability scanning once code exists; each new job is added to the gate's `needs` |
+| Application-specific CI | Type-checking, Vitest, Pytest, Playwright, builds and dependency vulnerability scanning once code exists; each new job is added to the gate's `needs`. The Python audio processor's gates are proposed in [Testing strategy, section 10](testing-strategy.md#10-proposed-step-38-quality-gates) |
 | Deployment environment governance | GitHub environments for DEV, TEST and PROD with protection rules and manual PROD approval, per [ADR 0004](adr/0004-environment-isolation.md) |
 | Reusable workflow standardization | Extract shared setup (pinned tool install, checkout) into reusable workflows or composite actions as more workflows appear |
 | Require SHA pinning setting | Enable the repository setting that rejects unpinned actions |

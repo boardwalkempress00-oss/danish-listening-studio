@@ -29,6 +29,8 @@ from audio_processor.public_transcript import (
     loads,
 )
 
+pytestmark = pytest.mark.contract
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_DIR = REPO_ROOT / "packages" / "shared" / "schemas"
 SCHEMA_PATH = SCHEMA_DIR / "transcript.v1.schema.json"

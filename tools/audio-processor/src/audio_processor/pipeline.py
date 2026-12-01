@@ -17,6 +17,7 @@ The original audio is only read; no data leaves the machine.
 
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -59,6 +60,7 @@ def transcribe_to_file(
     tools: FfmpegTools | None = None,
     work_dir: Path | None = None,
     timestamp_policy: TimestampPolicy | None = None,
+    on_published: Callable[[], None] | None = None,
 ) -> TranscriptionOutcome:
     """Transcribe ``input_path`` and publish the public transcript at ``output_path``.
 
@@ -82,7 +84,9 @@ def transcribe_to_file(
         if loads(written) != transcript:
             raise TranscriptContractError("Written transcript does not match the exported data.")
 
-    write_new_file(output_path, dumps(transcript).encode("utf-8"), validate=verify)
+    write_new_file(
+        output_path, dumps(transcript).encode("utf-8"), validate=verify, on_published=on_published
+    )
 
     analysis = result.timestamps
     return TranscriptionOutcome(

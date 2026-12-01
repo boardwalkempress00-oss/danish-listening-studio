@@ -248,4 +248,5 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [Transcription engine](transcription-engine.md): the implemented local transcription engine, model handling, first real-inference measurements and review findings.
 - [Transcript data contract](transcript-data-contract.md): the versioned public transcript JSON format shared by the processor, API and frontend.
 - [Audio processor CLI runbook](../runbooks/audio-processor-cli.md): installing, running and troubleshooting `audio-processor transcribe` and `validate`.
+- [Testing strategy](testing-strategy.md): test inventory, markers, isolation guarantees, mutation testing and proposed CI gates.
 - [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md)

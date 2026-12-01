@@ -359,13 +359,37 @@ def transcribe_command(
     _progress(f"Transcribing {input_path.name} with {engine.model_id} ...", quiet=quiet)
     started = time.perf_counter()
     base: dict[str, Any] = {"command": "transcribe", "input": input_path.name}
+    published: list[bool] = []  # set only by this run's own successful publication
     try:
-        outcome = transcribe_to_file(input_path, output_path, engine, transcript_id=canonical_id)
+        outcome = transcribe_to_file(
+            input_path,
+            output_path,
+            engine,
+            transcript_id=canonical_id,
+            on_published=lambda: published.append(True),
+        )
     except AudioProcessingError as error:
         _report_failure(base, error, str(error), started, engine, as_json)
         raise typer.Exit(code=EXIT_PROCESSING_ERROR) from error
     except KeyboardInterrupt as error:
-        message = "Interrupted; no transcript was written and temporary files were removed."
+        # Publication is claimed only when this run recorded it. A destination that merely
+        # exists may have been created by another process.
+        if published:
+            base["output"] = output_path.name
+            message = (
+                f"Interrupted after publication: {output_path.name} was published by this run "
+                "and is complete. Temporary files were removed."
+            )
+        elif output_path.exists():
+            message = (
+                f"Interrupted; this run did not confirm publication, but {output_path.name} "
+                "exists (created by another process, or published at the moment of "
+                "interruption). Verify it with 'audio-processor validate' before use. "
+                "Temporary files were removed."
+            )
+        else:
+            message = "Interrupted before publication; nothing was published and temporary "
+            message += "files were removed."
         _report_failure(base, error, message, started, engine, as_json, status="interrupted")
         raise typer.Exit(code=EXIT_INTERRUPTED) from error
 

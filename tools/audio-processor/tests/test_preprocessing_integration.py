@@ -80,6 +80,7 @@ def test_probe_reports_source_metadata(make_audio: AudioFactory, audio_format: s
 
 
 @pytest.mark.parametrize("audio_format", sorted(EXPECTED_SOURCE))
+@pytest.mark.security
 def test_preprocess_converts_to_target_and_preserves_original(
     make_audio: AudioFactory, tmp_path: Path, audio_format: str
 ) -> None:
@@ -114,6 +115,7 @@ def test_preprocess_accepts_uppercase_extension(make_audio: AudioFactory, tmp_pa
     assert result.output.is_speech_recognition_ready
 
 
+@pytest.mark.security
 def test_preprocess_refuses_to_overwrite_existing_output(
     make_audio: AudioFactory, tmp_path: Path
 ) -> None:
@@ -128,6 +130,7 @@ def test_preprocess_refuses_to_overwrite_existing_output(
     assert partial_files(tmp_path) == []
 
 
+@pytest.mark.security
 def test_preprocess_refuses_output_equal_to_input(make_audio: AudioFactory) -> None:
     source = make_audio("same.wav", "wav")
     source_hash = sha256(source)
@@ -138,6 +141,7 @@ def test_preprocess_refuses_output_equal_to_input(make_audio: AudioFactory) -> N
     assert sha256(source) == source_hash
 
 
+@pytest.mark.security
 def test_preprocess_refuses_dangling_symlink_output(
     make_audio: AudioFactory, tmp_path: Path
 ) -> None:
@@ -211,6 +215,7 @@ def test_unsupported_extension_is_rejected_before_probing(tmp_path: Path) -> Non
         preprocess_audio(unsupported, tmp_path / "out.wav")
 
 
+@pytest.mark.security
 def test_real_conversion_fails_closed_without_hard_links(
     make_audio: AudioFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -231,6 +236,7 @@ def test_real_conversion_fails_closed_without_hard_links(
     assert sha256(source) == source_hash
 
 
+@pytest.mark.security
 def test_real_file_created_just_before_publication_is_kept(
     make_audio: AudioFactory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

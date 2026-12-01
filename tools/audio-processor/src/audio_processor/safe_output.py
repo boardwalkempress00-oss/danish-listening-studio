@@ -101,12 +101,16 @@ def write_new_file(
     content: bytes,
     *,
     validate: Callable[[bytes], None] | None = None,
+    on_published: Callable[[], None] | None = None,
 ) -> None:
     """Write ``content`` to a new file at ``output_path`` without ever overwriting.
 
     The bytes are written to an exclusive temporary file and flushed to disk, read back
     and passed to ``validate`` (which raises to reject them), then published with
-    :func:`publish_without_overwrite`. The temporary file is always removed.
+    :func:`publish_without_overwrite`. ``on_published`` is called once the atomic link to
+    ``output_path`` exists, so callers can record that *this* call published the file
+    (rather than inferring it from the destination existing). The temporary file is
+    always removed.
     """
     temporary_path = temporary_path_for(output_path)
     try:
@@ -117,5 +121,7 @@ def write_new_file(
         if validate is not None:
             validate(temporary_path.read_bytes())
         publish_without_overwrite(temporary_path, output_path)
+        if on_published is not None:
+            on_published()
     finally:
         temporary_path.unlink(missing_ok=True)

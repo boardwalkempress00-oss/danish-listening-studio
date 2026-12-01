@@ -169,6 +169,7 @@ def test_successful_transcription_with_mocked_backend(
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_inference_failure_is_wrapped_redacted_and_cleaned_up(
     make_audio: AudioFactory, tmp_path: Path
 ) -> None:
@@ -294,6 +295,7 @@ def test_minor_boundary_discrepancy_is_normalized_and_raw_is_kept(
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_invalid_timestamps_keep_raw_result_but_block_playback(make_audio: AudioFactory) -> None:
     broken = MOCK_TRANSCRIPTION.model_copy(
         update={

@@ -198,6 +198,7 @@ def test_export_preserves_text_and_probabilities_exactly() -> None:
     assert [s.text for s in transcript.segments] == [s.text for s in OBSERVED]
 
 
+@pytest.mark.security
 def test_export_rejects_unusable_timestamps() -> None:
     reversed_order = [
         OBSERVED[1].model_copy(update={"index": 0}),
@@ -208,6 +209,7 @@ def test_export_rejects_unusable_timestamps() -> None:
         export_transcript(make_result(reversed_order))
 
 
+@pytest.mark.security
 def test_export_fails_closed_when_a_looser_policy_violates_the_contract() -> None:
     """Timestamps accepted under a looser custom policy still cannot weaken the contract."""
     overlapping = [segment(0, 0.0, 2.0, [word("a", 0.0, 1.0), word("b", 0.8, 2.0)])]
@@ -340,6 +342,7 @@ def test_serialization_keeps_unicode_readable() -> None:
 
 
 @pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+@pytest.mark.security
 def test_non_standard_json_numbers_are_rejected(constant: str) -> None:
     text = dumps(export_transcript(make_result(OBSERVED))).replace(
         '"probability": 0.97', f'"probability": {constant}'
@@ -370,6 +373,7 @@ def test_contract_errors_name_the_invalid_field() -> None:
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_exported_json_has_no_paths_or_internal_diagnostics(
     make_audio: AudioFactory, tmp_path: Path
 ) -> None:
@@ -394,6 +398,7 @@ def test_exported_json_has_no_paths_or_internal_diagnostics(
         assert f'"{name}"' not in text, name
 
 
+@pytest.mark.security
 def test_public_models_do_not_define_decoding_window_metrics() -> None:
     fields: set[str] = set()
     for model in (PublicTranscript,):

@@ -27,6 +27,8 @@ from audio_processor.transcript import BackendTranscription
 from tests.conftest import AudioFactory, requires_ffmpeg, sha256
 from tests.test_transcription import MOCK_TRANSCRIPTION, FakeBackend
 
+pytestmark = pytest.mark.cli
+
 runner = CliRunner(env={"COLUMNS": "120", "NO_COLOR": "1", "TERM": "dumb"})
 SCHEMA = json.loads(
     (
@@ -173,6 +175,7 @@ def test_default_backend_is_pinned_mlx_whisper_small() -> None:
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_transcribe_writes_valid_transcript(
     fake_backend: FakeBackend, audio: Path, tmp_path: Path
 ) -> None:
@@ -292,6 +295,7 @@ def test_valid_silence_is_exported(fake_backend: FakeBackend, audio: Path, tmp_p
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_invalid_timestamps_are_rejected(
     fake_backend: FakeBackend, audio: Path, tmp_path: Path
 ) -> None:
@@ -338,6 +342,7 @@ def test_missing_input_is_reported(fake_backend: FakeBackend, tmp_path: Path) ->
     assert not (tmp_path / "t.json").exists()
 
 
+@pytest.mark.security
 def test_existing_output_is_never_modified(fake_backend: FakeBackend, tmp_path: Path) -> None:
     source = tmp_path / "in.wav"
     source.write_bytes(b"RIFF")
@@ -352,6 +357,7 @@ def test_existing_output_is_never_modified(fake_backend: FakeBackend, tmp_path: 
     assert fake_backend.calls == []
 
 
+@pytest.mark.security
 def test_output_symlinked_to_input_is_rejected(fake_backend: FakeBackend, tmp_path: Path) -> None:
     source = tmp_path / "in.wav"
     source.write_bytes(b"RIFF")
@@ -365,6 +371,7 @@ def test_output_symlinked_to_input_is_rejected(fake_backend: FakeBackend, tmp_pa
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_concurrently_created_output_is_kept(
     fake_backend: FakeBackend, audio: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -387,6 +394,7 @@ def test_concurrently_created_output_is_kept(
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_unsupported_file_system_fails_closed(
     fake_backend: FakeBackend, audio: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -409,6 +417,7 @@ def test_unsupported_file_system_fails_closed(
 
 
 @requires_ffmpeg
+@pytest.mark.security
 def test_interruption_exits_130_and_cleans_up(
     fake_backend: FakeBackend, audio: Path, tmp_path: Path
 ) -> None:
@@ -421,8 +430,85 @@ def test_interruption_exits_130_and_cleans_up(
     assert result.exit_code == 130
     assert result.summary()["status"] == "interrupted"
     assert result.summary()["error"]["type"] == "KeyboardInterrupt"
-    assert "Interrupted" in result.stderr
+    assert result.summary()["output"] is None
+    assert "Interrupted before publication; nothing was published" in result.stderr
     assert list(work.iterdir()) == []
+
+
+@pytest.mark.security
+@requires_ffmpeg
+def test_interruption_after_recorded_publication_reports_the_output(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl-C after this run published (and recorded) the file: it is complete and reported."""
+    from audio_processor.safe_output import write_new_file as real_write_new_file
+
+    output = tmp_path / "t.json"
+
+    def publish_then_interrupt(*args: Any, **kwargs: Any) -> None:
+        real_write_new_file(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("audio_processor.pipeline.write_new_file", publish_then_interrupt)
+
+    result = invoke("transcribe", str(audio), "-o", str(output), "--json")
+
+    assert result.exit_code == 130
+    assert result.summary()["status"] == "interrupted"
+    assert result.summary()["output"] == "t.json"
+    assert "t.json was published by this run and is complete" in result.stderr
+    assert loads(output.read_bytes()).segments  # complete and valid
+    assert leftovers(tmp_path) == []
+
+
+@pytest.mark.security
+@requires_ffmpeg
+def test_interruption_at_the_publication_moment_is_not_claimed(
+    fake_backend: FakeBackend, audio: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ctrl-C between the atomic link and recording it: the file exists but is not claimed."""
+    output = tmp_path / "t.json"
+    real_link = os.link
+
+    def link_then_interrupt(source: Path, target: Path) -> None:
+        real_link(source, target)
+        if Path(target) == output:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr("audio_processor.safe_output.os.link", link_then_interrupt)
+
+    result = invoke("transcribe", str(audio), "-o", str(output), "--json")
+
+    assert result.exit_code == 130
+    assert result.summary()["output"] is None
+    assert "this run did not confirm publication, but t.json exists" in result.stderr
+    assert loads(output.read_bytes()).segments  # it is in fact complete: linked atomically
+    assert leftovers(tmp_path) == []
+
+
+@pytest.mark.security
+@requires_ffmpeg
+def test_file_created_by_another_process_during_interruption_is_never_claimed(
+    audio: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression: an existing destination is not evidence that this run published it."""
+    output = tmp_path / "t.json"
+
+    class OtherProcessThenInterrupt(FakeBackend):
+        def transcribe(self, audio_path: Path, options: Any) -> BackendTranscription:
+            output.write_text("written by another process")
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "create_backend", lambda *args, **kwargs: OtherProcessThenInterrupt())
+
+    result = invoke("transcribe", str(audio), "-o", str(output), "--json")
+
+    assert result.exit_code == 130
+    assert result.summary()["output"] is None
+    assert "published by this run" not in result.stderr
+    assert "this run did not confirm publication" in result.stderr
+    assert output.read_text() == "written by another process"
+    assert leftovers(tmp_path) == []
 
 
 def test_unusable_local_model_name_is_rejected_before_transcription(tmp_path: Path) -> None:

@@ -10,6 +10,8 @@ from typer.testing import CliRunner
 from audio_processor import cli
 from tests.conftest import AudioFactory, partial_files, requires_ffmpeg, sha256
 
+pytestmark = pytest.mark.cli
+
 runner = CliRunner(env={"COLUMNS": "120", "NO_COLOR": "1", "TERM": "dumb"})
 USAGE_ERROR = 2
 
@@ -38,6 +40,7 @@ def test_preprocess_requires_output_option() -> None:
 
 
 @pytest.mark.parametrize("command", [["inspect"], ["preprocess", "--output", "out.wav"]])
+@pytest.mark.security
 def test_missing_input_exits_with_error(command: list[str], tmp_path: Path) -> None:
     exit_code, output = invoke(*command, str(tmp_path / "private" / "missing.mp3"))
 

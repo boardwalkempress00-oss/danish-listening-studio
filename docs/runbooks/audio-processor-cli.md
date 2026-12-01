@@ -93,7 +93,7 @@ Rules:
 | 0 | Success | One JSON summary, `status` `succeeded` (transcribe) or `valid` (validate) |
 | 1 | Processing or validation failure | One JSON summary, `status` `failed` or `invalid`, with `error` |
 | 2 | Invalid arguments (unknown option, incompatible model options, malformed UUID, model ID or revision) | Empty; the usage error is on stderr |
-| 130 | Interrupted with Ctrl-C during transcription | One JSON summary, `status` `interrupted`. Temporary files are removed and no output is published |
+| 130 | Interrupted with Ctrl-C during transcription | One JSON summary, `status` `interrupted`. Temporary files are removed and normally nothing is published. `output` is set only if this run recorded its own publication. If the destination exists without that record, the message says publication was not confirmed (another process may have created the file); verify it with `audio-processor validate` |
 
 An unexpected internal error (a bug) prints a Python traceback and exits with code 1, without a JSON summary.
 

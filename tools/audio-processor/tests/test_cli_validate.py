@@ -9,6 +9,8 @@ from typer.testing import CliRunner
 
 from audio_processor import cli
 
+pytestmark = pytest.mark.cli
+
 runner = CliRunner(env={"COLUMNS": "120", "NO_COLOR": "1", "TERM": "dumb"})
 EXAMPLES = Path(__file__).resolve().parents[3] / "packages/shared/schemas/examples"
 MINIMAL: dict[str, Any] = json.loads((EXAMPLES / "transcript.v1.minimal.json").read_text())

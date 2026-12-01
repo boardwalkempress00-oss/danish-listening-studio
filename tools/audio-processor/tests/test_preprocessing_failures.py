@@ -121,6 +121,7 @@ def test_executable_that_cannot_start(fake: FakeSubprocess, source: Path) -> Non
 # --- Subprocess invocation ------------------------------------------------------------------
 
 
+@pytest.mark.security
 def test_subprocess_is_invoked_safely(fake: FakeSubprocess, source: Path, tmp_path: Path) -> None:
     fake.probe = [completed(ffprobe_json()), completed(TARGET_PROBE)]
     fake.convert = write_output
@@ -190,6 +191,7 @@ def test_probe_timeout(fake: FakeSubprocess, source: Path) -> None:
         probe_audio(source, tools=FAKE_TOOLS)
 
 
+@pytest.mark.security
 def test_conversion_timeout_cleans_up_partial_output(
     fake: FakeSubprocess, source: Path, tmp_path: Path
 ) -> None:
@@ -211,6 +213,7 @@ def test_conversion_timeout_cleans_up_partial_output(
 # --- Invalid or corrupted input -------------------------------------------------------------
 
 
+@pytest.mark.security
 def test_ffprobe_failure_is_reported_without_full_path(fake: FakeSubprocess, source: Path) -> None:
     fake.probe = [
         completed(
@@ -309,6 +312,7 @@ def test_unsupported_container_is_rejected(fake: FakeSubprocess, source: Path) -
 # --- Conversion and output validation -------------------------------------------------------
 
 
+@pytest.mark.security
 def test_ffmpeg_failure_cleans_up_and_redacts(
     fake: FakeSubprocess, source: Path, tmp_path: Path
 ) -> None:
@@ -424,6 +428,7 @@ def test_estimated_source_duration_is_not_compared(
     assert result.output.duration_seconds == 2600.0
 
 
+@pytest.mark.security
 def test_output_created_concurrently_is_not_overwritten(
     fake: FakeSubprocess, source: Path, tmp_path: Path
 ) -> None:
@@ -466,6 +471,7 @@ def forbid_rename(monkeypatch: pytest.MonkeyPatch) -> None:
     [errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS],
     ids=["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"],
 )
+@pytest.mark.security
 def test_unsupported_hard_links_fail_closed(
     fake: FakeSubprocess,
     monkeypatch: pytest.MonkeyPatch,
@@ -491,6 +497,7 @@ def test_unsupported_hard_links_fail_closed(
 
 
 @pytest.mark.usefixtures("forbid_rename")
+@pytest.mark.security
 def test_other_link_failures_fail_closed_without_file_system_hint(
     fake: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
 ) -> None:
@@ -510,6 +517,7 @@ def test_other_link_failures_fail_closed_without_file_system_hint(
 
 
 @pytest.mark.usefixtures("forbid_rename")
+@pytest.mark.security
 def test_destination_created_while_hard_links_unsupported_is_never_overwritten(
     fake: FakeSubprocess, monkeypatch: pytest.MonkeyPatch, source: Path, tmp_path: Path
 ) -> None:
@@ -532,6 +540,7 @@ def test_destination_created_while_hard_links_unsupported_is_never_overwritten(
 
 
 @pytest.mark.usefixtures("forbid_rename")
+@pytest.mark.security
 def test_successful_publication_uses_only_a_hard_link(
     fake: FakeSubprocess, source: Path, tmp_path: Path
 ) -> None:

@@ -107,6 +107,14 @@ testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importlib"]
 xfail_strict = true
+markers = [
+    "ffmpeg: needs the real FFmpeg/FFprobe executables (integration). Applied automatically to tests using the synthetic-audio fixtures. Skipped when FFmpeg is missing, unless AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 makes that a session error.",
+    "subprocess: starts a separate Python interpreter (integration).",
+    "mlx: needs the optional MLX extra on Apple Silicon (platform-specific). Skipped when unavailable, unless AUDIO_PROCESSOR_REQUIRE_MLX=1.",
+    "contract: checks the canonical JSON Schema against the Python contract implementation.",
+    "cli: exercises the command-line interface.",
+    "security: regression test for a safety, integrity or privacy guarantee.",
+]
 
 # --- coverage ----------------------------------------------------------------
 

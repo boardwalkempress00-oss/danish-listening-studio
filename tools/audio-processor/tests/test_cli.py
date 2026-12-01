@@ -14,6 +14,8 @@ from typer.testing import CliRunner
 import audio_processor
 from audio_processor import cli
 
+pytestmark = pytest.mark.cli
+
 # Fixed width and no colour so Rich-rendered help is stable across terminals and CI.
 runner = CliRunner(env={"COLUMNS": "120", "NO_COLOR": "1", "TERM": "dumb"})
 
@@ -84,6 +86,7 @@ def test_module_execution_runs_cli(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(sys, "argv", ["audio_processor", "--version"])
+    monkeypatch.delitem(sys.modules, "audio_processor.__main__", raising=False)  # clean start
 
     with pytest.raises(SystemExit) as exc_info:
         runpy.run_module("audio_processor", run_name="__main__", alter_sys=True)
@@ -92,8 +95,11 @@ def test_module_execution_runs_cli(
     assert capsys.readouterr().out == f"audio-processor {EXPECTED_VERSION}\n"
 
 
-def test_importing_main_module_does_not_run_cli(capsys: pytest.CaptureFixture[str]) -> None:
-    sys.modules.pop("audio_processor.__main__", None)
+def test_importing_main_module_does_not_run_cli(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Removed now and restored afterwards, so other tests see an unchanged sys.modules.
+    monkeypatch.delitem(sys.modules, "audio_processor.__main__", raising=False)
 
     module = importlib.import_module("audio_processor.__main__")
 
@@ -102,6 +108,7 @@ def test_importing_main_module_does_not_run_cli(capsys: pytest.CaptureFixture[st
 
 
 @pytest.mark.parametrize("entry", ["module", "console-script"])
+@pytest.mark.subprocess
 def test_installed_entry_points_in_subprocess(entry: str) -> None:
     """End-to-end check that the installed interpreter can run the CLI both ways."""
     if entry == "module":

@@ -5,23 +5,17 @@ The engine preprocesses audio into a temporary mono 16 kHz PCM WAV, passes it to
 success and failure. Backends (such as :mod:`audio_processor.mlx_backend`) are imported
 only by callers that use them, so this module has no Apple-specific dependencies.
 
-The models here are the *internal* transcription result. The public transcript JSON
-schema is defined separately in a later step.
+Transcript models live in :mod:`audio_processor.transcript` (re-exported here) and
+timestamp validation in :mod:`audio_processor.timestamps`. These are *internal* models;
+the public transcript JSON schema is defined separately in a later step.
 """
 
 import logging
 import tempfile
 from pathlib import Path
-from typing import Literal, Protocol, Self, runtime_checkable
+from typing import Protocol, runtime_checkable
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    NonNegativeFloat,
-    NonNegativeInt,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, PositiveFloat
 
 from audio_processor.errors import (
     AudioProcessingError,
@@ -31,68 +25,36 @@ from audio_processor.errors import (
 from audio_processor.ffmpeg import FfmpegTools, redact_paths
 from audio_processor.models import AudioMetadata
 from audio_processor.preprocessing import preprocess_audio
+from audio_processor.timestamps import TimestampAnalysis, TimestampPolicy, normalize_timestamps
+from audio_processor.transcript import (
+    DANISH,
+    BackendTranscription,
+    TranscribedWord,
+    TranscriptionOptions,
+    TranscriptSegment,
+)
+
+__all__ = [
+    "DANISH",
+    "BackendTranscription",
+    "TranscribedWord",
+    "TranscriptSegment",
+    "TranscriptionBackend",
+    "TranscriptionOptions",
+    "TranscriptionResult",
+    "transcribe_audio",
+]
 
 logger = logging.getLogger(__name__)
 
-DANISH: Literal["da"] = "da"
-
-_Probability = float  # documented range [0, 1], enforced with Field(ge=0, le=1)
-
-
-class TranscriptionOptions(BaseModel):
-    """Recognition settings. Fixed to Danish transcription with word timestamps."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    language: Literal["da"] = DANISH
-    task: Literal["transcribe"] = "transcribe"
-    word_timestamps: Literal[True] = True
-
-
-class _Timed(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    start: NonNegativeFloat = Field(description="Seconds from the start of the audio")
-    end: NonNegativeFloat = Field(description="Seconds from the start of the audio")
-
-    @model_validator(mode="after")
-    def _end_not_before_start(self) -> Self:
-        if self.end < self.start:
-            raise ValueError("end must not be before start")
-        return self
-
-
-class TranscribedWord(_Timed):
-    """A recognised word with its timing and model confidence."""
-
-    text: str
-    probability: _Probability = Field(ge=0.0, le=1.0)
-
-
-class TranscriptSegment(_Timed):
-    """A recognised segment (roughly a phrase or sentence) and its words."""
-
-    index: NonNegativeInt
-    text: str
-    words: tuple[TranscribedWord, ...] = ()
-    avg_logprob: float | None = None
-    no_speech_probability: _Probability | None = Field(default=None, ge=0.0, le=1.0)
-    compression_ratio: float | None = None
-    temperature: float | None = None
-
-
-class BackendTranscription(BaseModel):
-    """What a backend returns for one audio file."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    language: str
-    text: str
-    segments: tuple[TranscriptSegment, ...]
-
 
 class TranscriptionResult(BaseModel):
-    """Internal transcription result for one input file."""
+    """Internal transcription result for one input file.
+
+    ``segments`` are the **raw** AI-generated segments, kept unchanged for diagnostics.
+    Timestamps for synchronized playback come from :meth:`playback_segments`, which
+    returns the validated, normalized segments or raises if they are unusable.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -100,14 +62,30 @@ class TranscriptionResult(BaseModel):
     model: str
     options: TranscriptionOptions
     source_audio: AudioMetadata
+    audio_duration_seconds: PositiveFloat
     language: str
     text: str
     segments: tuple[TranscriptSegment, ...]
+    timestamps: TimestampAnalysis
 
     @property
     def words(self) -> tuple[TranscribedWord, ...]:
-        """All words in order, across segments."""
+        """All raw words in order, across segments."""
         return tuple(word for segment in self.segments for word in segment.words)
+
+    @property
+    def normalized_segments(self) -> tuple[TranscriptSegment, ...] | None:
+        """Normalized segments, or ``None`` if timestamp errors remain."""
+        normalized = self.timestamps.normalized
+        return None if normalized is None else normalized.segments
+
+    def playback_segments(self) -> tuple[TranscriptSegment, ...]:
+        """Normalized segments for synchronized playback.
+
+        Raises:
+            TimestampValidationError: Timestamps violate playback invariants.
+        """
+        return self.timestamps.require_normalized().segments
 
 
 @runtime_checkable
@@ -138,12 +116,18 @@ def transcribe_audio(
     options: TranscriptionOptions | None = None,
     tools: FfmpegTools | None = None,
     work_dir: Path | None = None,
+    timestamp_policy: TimestampPolicy | None = None,
 ) -> TranscriptionResult:
     """Preprocess ``input_path`` and transcribe it with ``backend``.
 
     The backend is prepared first, so a missing dependency or model is reported before
     any audio is converted. Preprocessed audio is written to a private temporary
     directory (inside ``work_dir`` if given) that is always removed.
+
+    Timestamps are validated and normalized against the duration of the processed audio
+    (see :mod:`audio_processor.timestamps`). Timestamp errors do **not** raise here, so
+    the raw result and diagnostics stay available; :meth:`TranscriptionResult.playback_segments`
+    raises if the timestamps are unusable.
 
     Raises:
         BackendUnavailableError, ModelNotAvailableError: From ``backend.prepare()``.
@@ -174,6 +158,9 @@ def transcribe_audio(
             f"expected '{options.language}'."
         )
 
+    audio_duration = preprocessed.output.duration_seconds
+    analysis = normalize_timestamps(transcription, audio_duration, timestamp_policy)
+
     logger.info(
         "audio.transcribe.completed",
         extra={
@@ -181,6 +168,10 @@ def transcribe_audio(
             "backend": backend.name,
             "model": backend.model_id,
             "segments": len(transcription.segments),
+            "timestamp_status": analysis.status.value,
+            "timestamp_errors": len(analysis.normalized_report.errors),
+            "timestamp_warnings": len(analysis.normalized_report.warnings),
+            "normalization_actions_applied": sum(a.applied for a in analysis.actions),
         },
     )
     return TranscriptionResult(
@@ -188,7 +179,9 @@ def transcribe_audio(
         model=backend.model_id,
         options=options,
         source_audio=preprocessed.source,
+        audio_duration_seconds=audio_duration,
         language=transcription.language,
         text=transcription.text,
         segments=transcription.segments,
+        timestamps=analysis,
     )

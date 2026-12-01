@@ -430,6 +430,7 @@ def test_base_package_does_not_require_optional_dependencies() -> None:
         "    sys.modules[name] = None\n"
         "import audio_processor, audio_processor.cli, audio_processor.preprocessing\n"
         "import audio_processor.transcription, audio_processor.mlx_backend\n"
+        "import audio_processor.timestamps, audio_processor.transcript\n"
         "loaded = [m for m in ('mlx', 'mlx_whisper', 'huggingface_hub', 'numpy', 'torch')\n"
         "          if sys.modules.get(m) is not None]\n"
         "assert not loaded, loaded\n"

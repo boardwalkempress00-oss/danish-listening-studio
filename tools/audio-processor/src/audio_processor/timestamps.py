@@ -31,7 +31,12 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from audio_processor.errors import TimestampValidationError
-from audio_processor.transcript import BackendTranscription, TranscribedWord, TranscriptSegment
+from audio_processor.transcript import (
+    BackendTranscription,
+    TranscribedWord,
+    TranscriptSegment,
+    contains_speech_text,
+)
 
 Tolerance = Annotated[float, Field(ge=0.0, allow_inf_nan=False)]
 
@@ -214,7 +219,7 @@ def validate_timestamps(
     issues: list[TimestampIssue] = []
 
     if not transcription.segments:
-        if _has_speech(transcription.text):
+        if contains_speech_text(transcription.text):
             issues.append(
                 _issue(
                     IssueCode.TEXT_WITHOUT_SEGMENTS,
@@ -259,7 +264,7 @@ def validate_timestamps(
         previous_segment = segment
 
         if not segment.words:
-            if _has_speech(segment.text):
+            if contains_speech_text(segment.text):
                 issues.append(
                     _issue(
                         IssueCode.SEGMENT_MISSING_WORDS,
@@ -324,10 +329,6 @@ def validate_timestamps(
 def _check_duration(audio_duration_seconds: float) -> None:
     if not math.isfinite(audio_duration_seconds) or audio_duration_seconds <= 0:
         raise ValueError("audio_duration_seconds must be a finite positive number")
-
-
-def _has_speech(text: str) -> bool:
-    return any(character.isalnum() for character in text)
 
 
 def _issue(

@@ -2,7 +2,7 @@
 
 This document describes the local speech recognition engine in `tools/audio-processor`: its architecture, model handling, the results of the first real inference (Step 3.3B) and the review findings (Step 3.3C).
 
-> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)). The public transcript schema and a transcription CLI are planned (see [Planned improvements](#12-planned-improvements)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
+> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)), and so is the public transcript format ([Transcript data contract](transcript-data-contract.md), Step 3.5A). A transcription CLI is planned (see [Planned improvements](#12-planned-improvements)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
 
 ## Evidence labels
 
@@ -172,7 +172,7 @@ The split of one word into two ("på" + "salén") also creates a false word boun
 - the first three segments have identical values;
 - the next four segments have identical values.
 
-These fields are therefore window-level diagnostics. They must **not** be interpreted or displayed as independent per-sentence confidence. The public schema (Step 3.5) must either omit them or label them as window-level.
+These fields are therefore window-level diagnostics. They must **not** be interpreted or displayed as independent per-sentence confidence. The public transcript format omits them (see [Transcript data contract](transcript-data-contract.md#4-public-contract-versus-internal-details)).
 
 ## 8. Timestamp validation and normalization
 
@@ -267,7 +267,7 @@ No Critical or High findings. No code changes were needed in Step 3.3C; the find
 | ID | Severity | Finding | Evidence | Planned handling |
 | --- | --- | --- | --- | --- |
 | M1 | Medium | A directory named like the repository ID relative to the working directory (for example `./mlx-community/whisper-small-mlx`) takes priority over the Hugging Face cache, so the **pinned revision is bypassed**. The result labels the model `local:whisper-small-mlx`, so it is not fully silent | Verified with a test directory | Separate local paths from repository IDs explicitly, e.g. a distinct parameter or a `./` prefix (Step 3.6 CLI design) |
-| M2 | Medium | Decoding-window metrics are stored per segment and can be mistaken for sentence confidence | Measured in Step 3.3B | Omit or relabel in the public schema (Step 3.5) |
+| M2 | Medium | Decoding-window metrics are stored per segment and can be mistaken for sentence confidence | Measured in Step 3.3B | **Resolved (Step 3.5A):** excluded from the public transcript format; internal diagnostics only |
 | M3 | Medium | Weights are hash-verified at download but not at load time | Design review | Optional integrity check against the pinned SHA-256 (Step 3.9 or later) |
 | M4 | Medium | MLX keeps about 2.1 GiB of freed GPU buffers cached; long batches may hold large amounts of unified memory | Measured | Measure and set an MLX cache limit if needed (Step 3.9) |
 | L1 | Low | A non-finite end time (`inf`) passes validation; `NaN` is rejected | Verified | **Resolved (Step 3.4A):** timestamps and probabilities must be finite (type invariant) |
@@ -305,7 +305,7 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 | Step | Work |
 | --- | --- |
 | 3.4 | Done in Step 3.4A: timestamp validation and normalization (L1–L3) |
-| 3.5 | Public transcript JSON schema (M2) |
+| 3.5 | Done in Step 3.5A: public transcript JSON schema (M2) |
 | 3.6 | Production transcription CLI (M1, L4–L6) |
 | 3.8 | Linux CI validation of the Python package |
 | 3.9 | Accuracy comparison against reference transcripts, long-audio performance, memory benchmarking and MLX cache limits (M3, M4) |

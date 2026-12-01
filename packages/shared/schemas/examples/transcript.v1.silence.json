@@ -1,0 +1,12 @@
+{
+  "duration_ms": 30000,
+  "language": "da",
+  "schema_version": "1.0.0",
+  "segments": [],
+  "transcript_id": "0f8fad5b-d9cb-469f-a165-70867728950e",
+  "transcription": {
+    "backend": "mlx-whisper",
+    "model": "mlx-community/whisper-small-mlx",
+    "model_revision": "45f3915923c7a79a5a5b5a7d909d39aeb0e5630e"
+  }
+}

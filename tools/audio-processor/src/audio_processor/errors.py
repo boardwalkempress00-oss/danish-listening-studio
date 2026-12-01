@@ -83,3 +83,11 @@ class TimestampValidationError(TranscriptionError):
     The raw result and its diagnostics remain available; only the normalized result
     intended for synchronized playback is withheld.
     """
+
+
+class TranscriptContractError(AudioProcessingError):
+    """A transcript does not satisfy the public transcript data contract."""
+
+
+class UnsupportedSchemaVersionError(TranscriptContractError):
+    """A transcript document declares a schema version this reader does not support."""

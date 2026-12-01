@@ -86,6 +86,8 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 - [ADR 0004 — Environment isolation](docs/architecture/adr/0004-environment-isolation.md)
 - [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](docs/architecture/adr/0005-ci-quality-gate.md)
 
+The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
+
 CI and branch governance are documented in [docs/architecture/ci-governance.md](docs/architecture/ci-governance.md), with fixes for common failures in the [CI troubleshooting runbook](docs/runbooks/ci-troubleshooting.md).
 
 ## Repository structure
@@ -96,7 +98,7 @@ CI and branch governance are documented in [docs/architecture/ci-governance.md](
 │   ├── web/                 # React + Vite PWA (planned)
 │   └── api/                 # Cloudflare Workers + Hono API (planned)
 ├── packages/
-│   └── shared/              # Shared TypeScript types and schemas (planned)
+│   └── shared/              # Shared contracts: transcript JSON Schema (TypeScript types planned)
 ├── tools/
 │   └── audio-processor/     # Local Python pipeline: FFmpeg, Whisper, translation (planned)
 ├── infrastructure/

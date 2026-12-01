@@ -24,6 +24,15 @@ Seconds = Annotated[float, Field(ge=0.0, allow_inf_nan=False)]
 Probability = Annotated[float, Field(ge=0.0, le=1.0, allow_inf_nan=False)]
 
 
+def contains_speech_text(text: str) -> bool:
+    """Whether ``text`` contains speech content (any letter or digit).
+
+    Used to distinguish speech segments, which must have word timestamps, from
+    non-speech segments such as ``♪`` or ``...``.
+    """
+    return any(character.isalnum() for character in text)
+
+
 class TranscriptionOptions(BaseModel):
     """Recognition settings. Fixed to Danish transcription with word timestamps."""
 

@@ -244,9 +244,9 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 
 ## Related documentation
 
-- [CI architecture and repository governance](ci-governance.md): the implemented CI pipeline, branch ruleset and security controls.
+- [CI architecture and repository governance](ci-governance.md): the implemented CI pipeline (five parallel validation jobs, including Python Quality for `tools/audio-processor`, and the required CI Quality Gate), branch ruleset, security controls, validated failure scenarios, performance and technical debt register.
 - [Transcription engine](transcription-engine.md): the implemented local transcription engine, model handling, first real-inference measurements and review findings.
 - [Transcript data contract](transcript-data-contract.md): the versioned public transcript JSON format shared by the processor, API and frontend.
 - [Audio processor CLI runbook](../runbooks/audio-processor-cli.md): installing, running and troubleshooting `audio-processor transcribe` and `validate`.
-- [Testing strategy](testing-strategy.md): test inventory, markers, isolation guarantees, mutation testing and proposed CI gates.
-- [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md)
+- [Testing strategy](testing-strategy.md): test inventory, markers, isolation guarantees, mutation testing and the CI quality gates for the Python processor.
+- [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md): diagnosing CI and governance failures, including Python Quality, and the safe FFmpeg upgrade procedure.

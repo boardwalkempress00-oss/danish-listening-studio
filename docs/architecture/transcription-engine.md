@@ -293,7 +293,7 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 - **No accuracy measurement:** no reference transcripts, no word error rate.
 - **Whole-file memory use:** the entire preprocessed file is held in memory as float32 (about 230 MB per hour of audio, an estimate), and nothing is chunked or streamed.
 - **Upstream package:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which is not used during transcription.
-- **Linux:** transcription is unavailable on Linux. CI does not yet run the Python test suite (Step 3.8).
+- **Linux:** transcription is unavailable on Linux. Since Step 3.8, CI runs the Python test suite on Linux with mocked backends; the real `mlx` test is skipped there.
 - **Tolerances from one sample:** the timestamp tolerances are initial values informed by one real sample; the overlap tolerance has not been observed in real output at all.
 - **Structural checks only:** timestamp validation checks structure (ordering, containment, duration), not whether a word was actually spoken at that time. A misrecognised word with plausible timing passes.
 - **Text not checked against words:** segment text is not compared with its words; for example, a word split into two keeps both timings.
@@ -307,5 +307,5 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 | 3.4 | Done in Step 3.4A: timestamp validation and normalization (L1–L3) |
 | 3.5 | Done in Step 3.5A: public transcript JSON schema (M2) |
 | 3.6 | Done in Step 3.6A: production CLI with `transcribe` and `validate` (M1, L4–L6) |
-| 3.8 | Linux CI validation of the Python package |
+| 3.8 | Done in Step 3.8: Linux CI validation of the Python package ([CI governance](ci-governance.md#3-python-quality-job)) |
 | 3.9 | Accuracy comparison against reference transcripts, long-audio performance, memory benchmarking and MLX cache limits (M3, M4) |

@@ -46,7 +46,7 @@ All requirements are **planned**; none are implemented yet.
 | CI/CD | GitHub Actions |
 | Testing | Pytest, Vitest, Playwright |
 
-The specific translation model, JavaScript package manager, Python lockfile tool and Python type checker have not been selected yet.
+The Python processor uses uv (with `uv.lock`), Ruff and mypy. The specific translation model and JavaScript package manager have not been selected yet.
 
 ## Architecture
 
@@ -86,7 +86,7 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 - [ADR 0004 — Environment isolation](docs/architecture/adr/0004-environment-isolation.md)
 - [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](docs/architecture/adr/0005-ci-quality-gate.md)
 
-How the code is tested, and the proposed CI quality gates, are described in [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md). The local transcription command line tool is documented in the [audio processor CLI runbook](docs/runbooks/audio-processor-cli.md). The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
+How the code is tested, and the CI quality gates for the Python processor, are described in [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md). The local transcription command line tool is documented in the [audio processor CLI runbook](docs/runbooks/audio-processor-cli.md). The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
 
 CI and branch governance are documented in [docs/architecture/ci-governance.md](docs/architecture/ci-governance.md), with fixes for common failures in the [CI troubleshooting runbook](docs/runbooks/ci-troubleshooting.md).
 
@@ -105,7 +105,7 @@ CI and branch governance are documented in [docs/architecture/ci-governance.md](
 │   └── terraform/           # Cloudflare infrastructure as code (planned)
 ├── .github/
 │   ├── scripts/             # CI helper scripts (repository validation)
-│   └── workflows/           # GitHub Actions: CI validation implemented; deployment planned
+│   └── workflows/           # GitHub Actions: repository and Python CI implemented; deployment planned
 ├── docs/
 │   ├── architecture/        # Architecture overview, CI governance and ADRs
 │   └── runbooks/            # Operational runbooks (CI troubleshooting; others planned)
@@ -135,7 +135,7 @@ Phases are sequential targets, not commitments to dates.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
-| 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | In progress: repository CI and branch governance implemented; application tooling planned |
+| 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | In progress: repository CI, Python CI and branch governance implemented; web and API tooling planned |
 | 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Planned |
 | 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Planned |
 | 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Planned |
@@ -162,12 +162,12 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | Engineering instructions (`CLAUDE.md`) | Implemented |
 | Monorepo directory layout and `.gitignore` | Implemented |
 | Project documentation and ADRs | Implemented (this documentation set) |
-| Application code (web, API, shared, processor) | Not started |
+| Application code (web, API, shared, processor) | Processor: audio preprocessing and transcription CLI implemented ([README](tools/audio-processor/README.md)). Shared: transcript JSON Schema. Web and API: not started |
 | Infrastructure (Terraform) | Not started; no cloud resources provisioned |
-| CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
+| CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
 | Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
-| Application build, test and deployment workflows | Not started |
-| Tests | No application tests written |
+| Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. Web, API and deployment: not started |
+| Tests | Python processor: 420 tests, 100% line and branch coverage, run in CI ([testing strategy](docs/architecture/testing-strategy.md)). Web and API: none |
 | Deployments | None |
 
 The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.

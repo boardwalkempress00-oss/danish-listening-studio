@@ -1,8 +1,8 @@
 # Testing Strategy
 
-How the audio processor is tested, how tests are organized and isolated, and which quality gates are proposed for CI.
+How the audio processor is tested, how tests are organized and isolated, and which quality gates CI enforces.
 
-> **Status (Step 3.7A, after final review):** 420 automated tests with 100% line and branch coverage. Locally verified on macOS arm64 only. Linux compatibility has been assessed **statically**, not executed. CI does not run these tests yet; the proposed gates are in [section 10](#10-proposed-step-38-quality-gates).
+> **Status (Step 3.8, verified 2026-12-02):** 420 automated tests with 100% line and branch coverage. The full suite runs in CI on every pull request to `main` and every push to `main`, on `ubuntu-24.04` with a pinned FFmpeg 9.1: **419 passed, 1 expected skip** (the `mlx` test), coverage 100% (runs 46861045727 and 46861557099). It also runs locally on macOS arm64. The CI gates are in [section 10](#10-ci-quality-gates-implemented-in-step-38); the job itself is described in [CI governance](ci-governance.md#3-python-quality-job).
 
 Related: [CI architecture and repository governance](ci-governance.md), [Transcription engine](transcription-engine.md), [Transcript data contract](transcript-data-contract.md), [Audio processor CLI runbook](../runbooks/audio-processor-cli.md).
 
@@ -91,7 +91,7 @@ Run from `tools/audio-processor/`:
 | Security regressions | `uv run --locked pytest -m security` |
 | Platform-specific (Apple Silicon) | `uv sync --locked --extra mlx && AUDIO_PROCESSOR_REQUIRE_MLX=1 uv run --locked --extra mlx pytest -m mlx` |
 | Coverage report (terminal and HTML) | `uv run --locked pytest --cov=audio_processor --cov-report=term-missing --cov-report=html:test-results/htmlcov` |
-| Intended Linux CI suite | See [section 9](#9-ci-execution-rehearsal-and-commands) |
+| Linux CI suite (exact CI command) | See [section 10](#10-ci-quality-gates-implemented-in-step-38) |
 
 ## 4. Isolation and reproducibility
 
@@ -129,7 +129,7 @@ The **repository write guard** has its own limits:
   - fake `mlx_whisper`, `numpy` and `huggingface_hub` modules, so MLX behaviour is testable on Linux without weights;
   - a fake recognition backend for the engine and CLI.
 - **Each fake is complemented by a real integration test** where one is possible:
-  - FFmpeg: 53 tests with the real executables;
+  - FFmpeg: 55 tests with the real executables;
   - the real `mlx_whisper` import (1 test);
   - the real file system for hard links, symlinks and Unicode names.
 - **What no automated test covers:** real MLX inference. The recognition backend's output parsing is tested with recorded-shape fake results, and real inference was validated manually (Steps 3.3B–3.6A: byte-identical output across runs).
@@ -188,27 +188,27 @@ In the final review, a 17th mutation reintroduced the defective "destination exi
 - **Is 100% meaningful?** Mutation testing shows the critical lines are asserted, not just executed. Coverage is not a goal in itself: tests were added only for real gaps, and the threshold is not raised to 100%, so legitimate refactoring is not blocked.
 - **Limits of coverage:** it cannot show the quality of real recognition, or behaviour on Linux, other FFmpeg versions or other file systems.
 
-## 8. Linux CI prerequisites (static assessment)
+## 8. Linux CI environment (implemented)
 
-No Linux environment was available locally; Docker was not running and was not started. This section is an assessment, not an execution result.
+Section 8 was a static assessment before Step 3.8. It is now replaced by the implemented configuration and the observed results.
 
-| Requirement | Plan |
-| --- | --- |
-| Runner | `ubuntu-24.04` |
-| Python | 3.12.13 from `.python-version`, installed by uv |
-| uv | `astral-sh/setup-uv`, pinned to a commit SHA, with a pinned uv version and caching keyed on `uv.lock` |
-| FFmpeg/FFprobe | `sudo apt-get install --yes --no-install-recommends ffmpeg` (Ubuntu 24.04 provides FFmpeg 6.1; local tests used 9.1) |
-| Environment | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1`, `PYTHONUTF8=1`. Do **not** set `AUDIO_PROCESSOR_REQUIRE_MLX` |
-| MLX | Not installed; the extra has no Linux dependencies, and the `mlx` test is skipped (1 expected skip) |
-| Timeouts | Job `timeout-minutes: 15`; tests have per-subprocess timeouts (≤ 60 s) |
-| Artifacts | `test-results/junit.xml` and `test-results/coverage.xml`, uploaded with a pinned `actions/upload-artifact` |
-| Caching | uv's download cache only; never cache `.venv` |
+| Requirement | Implementation | Evidence |
+| --- | --- | --- |
+| Runner | `ubuntu-24.04` (x86_64) | Verified |
+| Python | 3.12.13, installed by uv, matching `.python-version` | Verified (asserted in the job) |
+| uv | `astral-sh/setup-uv` pinned by commit SHA, uv 0.11.23, download cache keyed on `uv.lock` | Verified |
+| FFmpeg/FFprobe | Pinned static build `ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1`, SHA-256 verified before extraction. Replaced the planned `apt-get install ffmpeg` (FFmpeg 6.1), which took 10–14 minutes ([CI governance, section 5](ci-governance.md#5-performance-optimization)) | Verified |
+| Environment | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1`, `PYTHONUTF8=1`; `AUDIO_PROCESSOR_REQUIRE_MLX` not set | Verified |
+| MLX | Not installed; the `mlx` test is skipped (1 expected skip) | Verified |
+| Timeouts | Job `timeout-minutes: 15`, FFmpeg install step 5 min; tests have per-subprocess timeouts (≤ 60 s) | Configured |
+| Artifacts | `python-test-reports` (`test-results/junit.xml`, `test-results/coverage.xml`), 7-day retention, uploaded even when tests fail | Verified (artifacts 15591184972 and 15593094932) |
+| Caching | uv's download cache only; `.venv` is never cached | Verified |
 
-Residual risks, to be confirmed by the first CI run:
+Residual risks from the static assessment, now resolved by CI execution:
 
-- **FFmpeg version differences:** encoder availability (`libmp3lame`, `aac`, `flac`, `ipod`/`adts` muxers) and the "estimating duration from bitrate" warning for raw AAC are expected in Ubuntu's FFmpeg 6.1, but untested.
-- **Untested on Linux:** hard-link and symlink behaviour on ext4 is expected to match APFS, but untested. Rich-formatted help output with a different terminal environment should be unaffected, because the tests set `COLUMNS`, `NO_COLOR` and `TERM`.
-- **Tests need the full repository:** they read the shared schema from `packages/shared`, so they cannot run from the sdist alone.
+- **FFmpeg version differences:** CI uses the same FFmpeg major version (9.1) as local development, and the job checks every required encoder, muxer, demuxer and filter before tests run. All 55 FFmpeg tests pass.
+- **Linux file-system behaviour:** hard-link, symlink and Unicode file name tests pass on the runner's file system.
+- **Tests need the full repository:** still true. Tests read the shared schema from `packages/shared`, so CI runs them from the checkout, not from the sdist.
 
 ## 9. CI execution rehearsal and commands
 
@@ -226,28 +226,39 @@ Rehearsed locally in the base environment (no MLX) on macOS arm64, with `AUDIO_P
 | Wheel smoke | `uv run --isolated --no-project --with ./dist/danish_audio_processor-0.1.0-py3-none-any.whl audio-processor --version` | 0 | 0.68 s |
 | Wheel smoke | `… audio-processor validate ../../packages/shared/schemas/examples/transcript.v1.minimal.json --json` | 0 | 0.24 s |
 
-The only skip is `test_real_mlx_whisper_imports_and_missing_model_is_reported` (MLX extra not installed), which is expected and intended. These figures are from the Step 3.7A rehearsal (415 tests). After the final review, the same test command runs 420 tests (419 passed, 1 skipped) in about 6.2 s. Durations are local warm-cache measurements; CI will be slower because it installs uv, Python, dependencies and FFmpeg.
+The only skip is `test_real_mlx_whisper_imports_and_missing_model_is_reported` (MLX extra not installed), which is expected and intended. These figures are from the Step 3.7A rehearsal (415 tests). After the final review, the same test command runs 420 tests (419 passed, 1 skipped) in about 6.2 s. Durations are local warm-cache measurements.
+
+**Measured in CI (Step 3.8):** the test step reports 419 passed, 1 skipped in 6.2–8.4 s. The whole Python Quality job, including uv, Python, FFmpeg setup, build and smoke test, takes 29–34 s (runs 46861045727 and 46861557099).
 
 **Artifacts:** `test-results/junit.xml` (JUnit XML, 415 tests) and `test-results/coverage.xml` (Cobertura, line rate 1.0, branch rate 1.0). `test-results/`, `dist/` and `.coverage` are ignored by the root `.gitignore`.
 
-## 10. Proposed Step 3.8 quality gates
+## 10. CI quality gates (implemented in Step 3.8)
 
-Add a Python job to the existing `CI` workflow and list it in the `CI Quality Gate` job's `needs`. The gate evaluates `needs` dynamically, so no ruleset change is required ([ADR 0005](adr/0005-ci-quality-gate.md)).
+The `python-quality` job in the `CI` workflow runs these gates in order, and the `CI Quality Gate` job lists it in `needs`. The gate evaluates `needs` dynamically, so no ruleset change was required ([ADR 0005](adr/0005-ci-quality-gate.md)). The first failing step stops the job.
 
 | Gate | Command | Blocks merge |
 | --- | --- | --- |
-| Dependency lock | `uv lock --check`, `uv sync --locked` | Yes |
+| Dependency lock | `uv lock --check`, `uv sync --locked`, `uv pip check` | Yes |
 | Lint and format | `ruff check .`, `ruff format --check .` | Yes |
 | Strict typing | `mypy src tests` | Yes |
-| Tests, FFmpeg required | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 pytest …` with branch coverage ≥ 90% | Yes |
-| Package | `uv build` and the installed-wheel smoke test | Yes |
-| Reports | Upload `test-results/` | No (diagnostic) |
+| Tests, FFmpeg required | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 pytest --cov=audio_processor --cov-report=term-missing --cov-report=xml:test-results/coverage.xml --junitxml=test-results/junit.xml --cov-fail-under=90` | Yes |
+| Package | `uv build`, then `audio-processor --version` and `audio-processor validate` on the example transcript from the installed wheel | Yes |
+| Reports | Upload `test-results/junit.xml` and `test-results/coverage.xml` as `python-test-reports` | No (diagnostic) |
+
+All commands run with `uv run --locked` from `tools/audio-processor/`.
+
+**Failure paths verified in PR #11** ([CI governance, section 4](ci-governance.md#4-validated-failure-scenarios)):
+
+- A lint violation stopped the job at "Check Python linting" before any test ran.
+- An intentional `pytest.fail()` failed "Run Python tests" (`1 failed, 419 passed, 1 skipped`), skipped build and smoke test, and still uploaded the JUnit report containing the failure.
+- In both cases `CI Quality Gate` failed and the pull request was `BLOCKED`.
 
 The MLX test and real-model end-to-end runs remain local, opt-in checks on Apple Silicon.
 
 ## 11. Known limitations
 
-- **Not run on Linux yet:** Linux behaviour is assessed, not executed.
+- **Linux x86_64 only in CI:** CI runs on `ubuntu-24.04` x86_64; Linux aarch64 is not tested. Local runs cover macOS arm64.
+- **MLX skip message:** on Linux the `mlx` test is skipped with "MLX Whisper extra not installed on Apple Silicon", which misstates the reason (TD-1 in [CI governance](ci-governance.md#12-technical-debt-register)).
 - **Partial network guard:** it covers in-process Python only (section 4).
 - **No automated real-model test:** real inference quality and performance are validated manually only.
 - **Mutation testing not repeatable:** it was a one-off controlled exercise, not a permanent framework.

@@ -353,7 +353,24 @@ AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 uv run --locked pytest                 # fail i
   - In-process network access is blocked.
   - Writes into the repository, and leaked environment or working-directory changes, fail the run.
 
-Markers, isolation guarantees, mutation-testing results and the proposed CI gates: [Testing strategy](../../docs/architecture/testing-strategy.md).
+Markers, isolation guarantees and mutation-testing results: [Testing strategy](../../docs/architecture/testing-strategy.md).
+
+### Continuous integration
+
+Every pull request to `main` and every push to `main` runs the **Python Quality** job in GitHub Actions on `ubuntu-24.04`. It is a dependency of the required `CI Quality Gate`, so a failure blocks merging. The job runs the commands above with `--locked`, in this order:
+
+1. `uv lock --check`, `uv sync --locked`
+2. `ruff check .`, `ruff format --check .`, `mypy src tests`
+3. `pytest` with `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1`, coverage ≥ 90%, and JUnit and coverage XML in `test-results/`
+4. `uv build`, then `audio-processor --version` and `audio-processor validate` from the installed wheel
+
+Differences from a local run:
+
+- CI uses Python 3.12.13 and a **pinned, SHA-256-verified static FFmpeg 9.1** build, not a Homebrew or APT FFmpeg.
+- The `mlx` test is skipped on Linux (1 expected skip).
+- The JUnit and coverage reports are uploaded as the `python-test-reports` artifact for 7 days, including when tests fail.
+
+Typical duration is 30–35 s. Details: [CI governance](../../docs/architecture/ci-governance.md#3-python-quality-job). Troubleshooting: [CI runbook, section 10](../../docs/runbooks/ci-troubleshooting.md#10-python-quality-failures).
 
 ## Dependencies
 

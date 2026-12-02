@@ -125,6 +125,117 @@ jobs:
       - name: Validate monorepo structure and documentation
         run: bash .github/scripts/validate-repository.sh
 
+  python-quality:
+    name: Python Quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    permissions:
+      contents: read
+
+    defaults:
+      run:
+        working-directory: tools/audio-processor
+
+    env:
+      AUDIO_PROCESSOR_REQUIRE_FFMPEG: "1"
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.11.23"
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: tools/audio-processor/uv.lock
+
+      - name: Install Python
+        run: uv python install 3.12.13
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Verify runner environment
+        run: |
+          uname -a
+          cat /etc/os-release
+          pwd
+          ls -la
+          uv --version
+          uv python find 3.12.13
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Verify dependency lockfile
+        run: uv lock --check
+
+      - name: Synchronize Python dependencies
+        run: uv sync --locked
+
+      - name: Verify Python environment
+        run: |
+          uv run --locked python --version
+          uv run --locked ruff --version
+          uv run --locked mypy --version
+          uv run --locked pytest --version
+          uv pip check
+          uv run --locked python -c "import sys; assert sys.version_info[:3] == (3, 12, 13)"
+          command -v ffmpeg
+          command -v ffprobe
+          test "$AUDIO_PROCESSOR_REQUIRE_FFMPEG" = "1"
+
+      - name: Check Python linting
+        run: uv run --locked ruff check .
+
+      - name: Check Python formatting
+        run: uv run --locked ruff format --check .
+
+      - name: Check Python types
+        run: uv run --locked mypy src tests
+
+      - name: Run Python tests
+        run: |
+          uv run --locked pytest \
+            --cov=audio_processor \
+            --cov-report=term-missing \
+            --cov-report=xml:test-results/coverage.xml \
+            --junitxml=test-results/junit.xml \
+            --cov-fail-under=90
+
+      - name: Build Python package
+        run: uv build
+
+      - name: Smoke test installed package
+        run: |
+          uv run --isolated --no-project \
+            --with ./dist/danish_audio_processor-0.1.0-py3-none-any.whl \
+            audio-processor --version
+
+          uv run --isolated --no-project \
+            --with ./dist/danish_audio_processor-0.1.0-py3-none-any.whl \
+            audio-processor validate \
+            ../../packages/shared/schemas/examples/transcript.v1.minimal.json \
+            --json
+
+      - name: Upload Python test reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-test-reports
+          path: |
+            tools/audio-processor/test-results/junit.xml
+            tools/audio-processor/test-results/coverage.xml
+          retention-days: 7
+          if-no-files-found: warn
+
   ci-quality-gate:
     # Stable required status check for branch protection.
     name: CI Quality Gate
@@ -135,6 +246,7 @@ jobs:
       - markdown-lint
       - secret-scanning
       - repository-validation
+      - python-quality
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

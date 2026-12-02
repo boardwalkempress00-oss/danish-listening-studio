@@ -2,7 +2,7 @@
 
 This document describes the local speech recognition engine in `tools/audio-processor`: its architecture, model handling, the results of the first real inference (Step 3.3B) and the review findings (Step 3.3C).
 
-> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)), and so is the public transcript format ([Transcript data contract](transcript-data-contract.md), Step 3.5A). The production CLI is implemented (Step 3.6A, [CLI runbook](../runbooks/audio-processor-cli.md)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
+> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)), and so is the public transcript format ([Transcript data contract](transcript-data-contract.md), Step 3.5A). The production CLI is implemented (Step 3.6A, [CLI runbook](../runbooks/audio-processor-cli.md)), and so is a local benchmark harness for comparing models (Step 3.9.2, [Whisper benchmark runbook](../runbooks/whisper-benchmark.md)); no benchmark results exist yet. Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
 
 ## Evidence labels
 
@@ -69,7 +69,7 @@ The `mlx` extra contains `mlx-whisper>=0.4.3,<0.5`, `huggingface-hub` and `numpy
 
 - **Pinning:** the default model always resolves to the pinned commit. A changed upload to the repository is never used silently (**verified**: the resolved snapshot directory equals the pinned revision).
 - **Download check (verified):** after the Step 3.3B download, both files matched the hashes published by Hugging Face for that revision.
-- **Not re-verified at runtime:** the backend checks that `config.json` and a weights file exist and that the model is multilingual, but does **not** re-hash the weights on each load. Integrity at load time relies on the local cache not being modified. See finding M3.
+- **Not re-verified at runtime:** the backend checks that `config.json` and a weights file exist and that the model is multilingual, but does **not** re-hash the weights on each load. Integrity at load time relies on the local cache not being modified. See finding M3. The benchmark harness does re-hash before loading, but only in its own workers ([Whisper benchmark runbook, section 8](../runbooks/whisper-benchmark.md#8-model-integrity-m3-benchmark-level)).
 - **No code is executed from the model repository.** MLX Whisper reads only `config.json` and the weights file; there is no `trust_remote_code`, pickle or `torch.load` in its loading path (reviewed in the 0.4.3 source).
 
 ## 4. Explicit download and offline inference
@@ -262,14 +262,14 @@ The same pinned model and the same 59.536 s sample were run again through the fu
 
 ## 9. Step 3.3C review findings
 
-No Critical or High findings. No code changes were needed in Step 3.3C; the findings below were scheduled rather than fixed. L1–L3 were resolved in Step 3.4A, M2 in Step 3.5A, and M1, L4, L5 and L6 in Step 3.6A. M3 and M4 remain open (Step 3.9).
+No Critical or High findings. No code changes were needed in Step 3.3C; the findings below were scheduled rather than fixed. L1–L3 were resolved in Step 3.4A, M2 in Step 3.5A, and M1, L4, L5 and L6 in Step 3.6A. M3 and M4 remain open; Step 3.9.2 added benchmark-level tooling for both but did not change production.
 
 | ID | Severity | Finding | Evidence | Planned handling |
 | --- | --- | --- | --- | --- |
 | M1 | Medium | A directory named like the repository ID relative to the working directory (for example `./mlx-community/whisper-small-mlx`) takes priority over the Hugging Face cache, so the **pinned revision is bypassed**. The result labels the model `local:whisper-small-mlx`, so it is not fully silent | Verified with a test directory | **Resolved (Step 3.6A):** separate repository (`model`, `revision`) and local (`model_path`) modes; repository IDs never consult the filesystem; regression test with a shadowing directory |
 | M2 | Medium | Decoding-window metrics are stored per segment and can be mistaken for sentence confidence | Measured in Step 3.3B | **Resolved (Step 3.5A):** excluded from the public transcript format; internal diagnostics only |
-| M3 | Medium | Weights are hash-verified at download but not at load time | Design review | Optional integrity check against the pinned SHA-256 (Step 3.9 or later) |
-| M4 | Medium | MLX keeps about 2.1 GiB of freed GPU buffers cached; long batches may hold large amounts of unified memory | Measured | Measure and set an MLX cache limit if needed (Step 3.9) |
+| M3 | Medium | Weights are hash-verified at download but not at load time | Design review | **Open for production.** Step 3.9.2: benchmark workers verify SHA-256 of `config.json` and weights against pinned hashes before loading, fail closed ([runbook](../runbooks/whisper-benchmark.md#8-model-integrity-m3-benchmark-level)). Production load-time verification is still to be decided |
+| M4 | Medium | MLX keeps about 2.1 GiB of freed GPU buffers cached; long batches may hold large amounts of unified memory | Measured | **Open.** Step 3.9.2: MLX active, peak and cache memory are measured per benchmark run, and an optional cache limit can be tried inside benchmark workers only ([runbook](../runbooks/whisper-benchmark.md#9-mlx-cache-limit-experiment-m4)). A production limit awaits benchmark results |
 | L1 | Low | A non-finite end time (`inf`) passes validation; `NaN` is rejected | Verified | **Resolved (Step 3.4A):** timestamps and probabilities must be finite (type invariant) |
 | L2 | Low | Segments without words are accepted even though word timestamps are requested | Verified | **Resolved (Step 3.4A):** `segment_missing_words` error for speech text, `non_speech_segment` warning otherwise |
 | L3 | Low | Words outside their segment's time range are not detected (observed once in real output) | Measured | **Resolved (Step 3.4A):** `word_outside_segment` error, normalized within tolerance; the real case is handled |
@@ -290,7 +290,7 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 ## 11. Limitations
 
 - **One short sample:** results come from one 59.5 s clean, read-speech sample. Conversational speech, noise, multiple speakers and long recordings are untested.
-- **No accuracy measurement:** no reference transcripts, no word error rate.
+- **No accuracy measurement:** no human-verified reference transcripts yet, so no word error rate. The benchmark harness can compute WER and CER once one exists.
 - **Whole-file memory use:** the entire preprocessed file is held in memory as float32 (about 230 MB per hour of audio, an estimate), and nothing is chunked or streamed.
 - **Upstream package:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which is not used during transcription.
 - **Linux:** transcription is unavailable on Linux. Since Step 3.8, CI runs the Python test suite on Linux with mocked backends; the real `mlx` test is skipped there.
@@ -308,4 +308,4 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 | 3.5 | Done in Step 3.5A: public transcript JSON schema (M2) |
 | 3.6 | Done in Step 3.6A: production CLI with `transcribe` and `validate` (M1, L4–L6) |
 | 3.8 | Done in Step 3.8: Linux CI validation of the Python package ([CI governance](ci-governance.md#3-python-quality-job)) |
-| 3.9 | Accuracy comparison against reference transcripts, long-audio performance, memory benchmarking and MLX cache limits (M3, M4) |
+| 3.9 | Step 3.9.2 done: benchmark harness (pinned, hash-verified models; timing, memory, timestamp and consistency metrics; WER/CER against human-verified references; MLX cache-limit experiment). Still to do: running the benchmarks (accuracy, long audio, memory) and production decisions for M3 and M4 |

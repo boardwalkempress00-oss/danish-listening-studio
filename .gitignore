@@ -118,6 +118,8 @@ terraform.rc
 # --- Local audio and generated transcripts -----------------------------------
 data/audio/*
 data/transcripts/*
+# Whisper benchmark reports, hypotheses and references (private; see docs/runbooks/whisper-benchmark.md)
+data/benchmarks/*
 *.mp3
 *.m4a
 *.wav

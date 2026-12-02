@@ -2,6 +2,8 @@
 
 How the audio processor is tested, how tests are organized and isolated, and which quality gates CI enforces.
 
+> **Status (Step 3.9.4A, local, 2026-12-02):** 661 automated tests with 100% line and branch coverage; Steps 3.9.2–3.9.4A added 241 benchmark-harness tests ([section 2](#2-test-inventory)), which have **not yet run in CI**. Locally on macOS arm64: 660 passed, 1 expected skip (the `mlx` test without the extra), in about 27 s; with the extra, 661 passed. On Linux CI, 3 skips are expected: the `mlx` test and the macOS-only memory-pressure and thermal-state checks.
+>
 > **Status (Step 3.8, verified 2026-12-02):** 420 automated tests with 100% line and branch coverage. The full suite runs in CI on every pull request to `main` and every push to `main`, on `ubuntu-24.04` with a pinned FFmpeg 9.1: **419 passed, 1 expected skip** (the `mlx` test), coverage 100% (runs 46861045727 and 46861557099). It also runs locally on macOS arm64. The CI gates are in [section 10](#10-ci-quality-gates-implemented-in-step-38); the job itself is described in [CI governance](ci-governance.md#3-python-quality-job).
 
 Related: [CI architecture and repository governance](ci-governance.md), [Transcription engine](transcription-engine.md), [Transcript data contract](transcript-data-contract.md), [Audio processor CLI runbook](../runbooks/audio-processor-cli.md).
@@ -15,19 +17,19 @@ Related: [CI architecture and repository governance](ci-governance.md), [Transcr
                     ├───────────────────────────────┤
                     │ Platform-specific: mlx (1)     │  Apple Silicon + MLX extra only
                     ├───────────────────────────────┤
-                    │ Integration: ffmpeg (55),      │  real FFmpeg on synthetic audio,
-                    │ subprocess (3)                 │  child Python interpreters
+                    │ Integration: ffmpeg (92),      │  real FFmpeg on synthetic audio,
+                    │ subprocess (48; 14 also ffmpeg)│  child Python interpreters
                     ├───────────────────────────────┤
-                    │ Unit (361), including contract │  pure Python, fakes, no external
-                    │ (72) and most security (56)    │  tools; about 0.5 s
+                    │ Unit (534), including contract │  pure Python, fakes, no external
+                    │ (72) and most security (86)    │  tools; about 1.3 s
                     └───────────────────────────────┘
 ```
 
 | Level | What it verifies | External dependencies |
 | --- | --- | --- |
 | Unit | Logic of each module: timestamps, contract, safe output, backend configuration, CLI argument handling. Fakes replace FFmpeg, MLX and the Hugging Face hub | None |
-| Integration | Real FFmpeg/FFprobe conversions and probes on generated sine tones; the pipeline and CLI end to end with a mocked recognition backend; installed entry points and import isolation in child interpreters | FFmpeg (55 tests), Python subprocess (3 tests) |
-| Platform-specific | The real `mlx_whisper` package imports and reports a missing model, without any weights | MLX extra on Apple Silicon (1 test) |
+| Integration | Real FFmpeg/FFprobe conversions and probes on generated sine tones; the pipeline and CLI end to end with a mocked recognition backend; installed entry points and import isolation in child interpreters; benchmark workers in child processes (timeouts, termination, reports) with synthetic models | FFmpeg (92 tests), subprocess (48 tests: child Python interpreters, and Git in temporary repositories; 14 also FFmpeg) |
+| Platform-specific | The real `mlx_whisper` package imports and reports a missing model, without any weights. The benchmark's kernel memory readings match `/usr/bin/memory_pressure`, and `NSProcessInfo.thermalState` is readable | MLX extra on Apple Silicon (1 test); macOS (2 tests, skipped elsewhere) |
 | End-to-end with a real model | Actual Danish transcription with the pinned Whisper model through the real CLI | Model weights, private audio. **Manual only** (results in the runbook and engine docs) |
 
 ## 2. Test inventory
@@ -50,23 +52,30 @@ Counts are actual collected test cases (parametrized cases counted individually)
 | `test_cli_commands.py` | 11 | CLI: inspect and preprocess; 5 FFmpeg |
 | `test_cli_transcribe.py` | 34 | CLI: transcribe (mocked backend); 14 FFmpeg |
 | `test_cli_validate.py` | 16 | CLI: validate |
-| **Total** | **420** | |
+| `test_benchmark_text_metrics.py` | 70 | Unit: Danish normalization, edit distance against an independent oracle, WER/CER, metric labels |
+| `test_benchmark_integrity.py` | 24 | Unit, security: trust registry, SHA-256 content verification, missing and tampered models, config checks |
+| `test_benchmark_system.py` | 18 | Unit (scripted `sysctl` and `pmset` output), subprocess (1), macOS (2): memory pressure, swap, thermal state, disk, environment |
+| `test_benchmark_worker.py` | 19 | Unit and integration (11 FFmpeg): timing, MLX memory, integrity gate, offline guard |
+| `test_benchmark_runner.py` | 72 | Unit and integration (22 FFmpeg, 22 subprocess): preflight, supervision, termination, worker evidence, worker and session swap limits, thermal reporting, provenance in reports, report compatibility, reports end to end |
+| `test_benchmark_provenance.py` | 21 | Subprocess (Git in isolated temporary repositories), 1 security: clean, dirty and untracked sources, renames, Git unavailable, deterministic fingerprints, privacy |
+| `test_benchmark_cli.py` | 17 | CLI: benchmark exit codes, refusals and summaries; 4 FFmpeg, 1 subprocess |
+| **Total** | **661** | |
 
 Overlapping classifications (by marker):
 
 | Marker | Tests | Overlaps |
 | --- | --- | --- |
-| `ffmpeg` | 55 | 19 are also `cli`, 21 also `security` |
-| `subprocess` | 3 | none with `ffmpeg` |
+| `ffmpeg` | 92 | 23 are also `cli`, 26 also `security`, 14 also `subprocess` |
+| `subprocess` | 48 | 14 also `ffmpeg` (benchmark workers on synthetic audio); 24 run Git (21 in temporary repositories) |
 | `mlx` | 1 | none |
 | `contract` | 72 | all are fast unit-level tests |
-| `cli` | 75 | spans unit and integration |
-| `security` | 77 | 56 fast, 21 need FFmpeg; 12 are CLI tests |
-| none of `ffmpeg`, `subprocess`, `mlx` | 361 | the fast suite |
+| `cli` | 92 | spans unit and integration; 17 for the benchmark CLI |
+| `security` | 112 | 86 fast, 26 need FFmpeg; 13 are CLI tests |
+| none of `ffmpeg`, `subprocess`, `mlx` | 534 | the fast suite |
 
-`ffmpeg`, `subprocess` and `mlx` partition the external dependencies: 361 + 55 + 3 + 1 = 420.
+Counting each test once (FFmpeg first): 534 fast + 92 `ffmpeg` + 34 `subprocess` only + 1 `mlx` = 661.
 
-At the start of Step 3.7A there were 411 tests, 52 of them FFmpeg-dependent. Step 3.7A added 4 tests (1 FFmpeg), giving 415 and 53. The final review replaced 1 FFmpeg interruption test with 3 more precise ones and added 3 `safe_output` cases, giving 420 and 55.
+At the start of Step 3.7A there were 411 tests, 52 of them FFmpeg-dependent. Step 3.7A added 4 tests (1 FFmpeg), giving 415 and 53. The final review replaced 1 FFmpeg interruption test with 3 more precise ones and added 3 `safe_output` cases, giving 420 and 55. Step 3.9.2 added 197 benchmark tests (28 FFmpeg), giving 617 and 83. Step 3.9.3A added 21 reliability regression tests (7 FFmpeg), giving 638 and 90. Step 3.9.4A added 23 provenance tests (2 FFmpeg), giving 661 and 92.
 
 ## 3. Markers and commands
 
@@ -75,7 +84,7 @@ Markers are registered in `pyproject.toml`, and `--strict-markers` rejects unkno
 | Marker | Meaning |
 | --- | --- |
 | `ffmpeg` | Needs FFmpeg/FFprobe (integration) |
-| `subprocess` | Starts a separate Python interpreter |
+| `subprocess` | Starts a separate process: a Python interpreter or Git |
 | `mlx` | Needs the MLX extra on Apple Silicon |
 | `contract` | Checks the canonical JSON Schema against the Python contract |
 | `cli` | Exercises the command-line interface |
@@ -103,7 +112,7 @@ Safeguards in `tests/conftest.py`:
 | No network access (in-process) | Python-level IPv4/IPv6 `connect`, `create_connection` and `getaddrinfo` are blocked and recorded. Any attempt, even if the code swallows the error, fails the session | Probe tests: a direct attempt and a swallowed DNS lookup |
 | No writes into the repository | Before/after comparison of every repository file's path, size and nanosecond modification time (ignoring caches, `.venv`, `dist`, `test-results`, `.coverage*`). Any created, removed or **modified** file fails the session | Probe tests: a created file, and an existing file modified in place |
 | No leaked environment or working-directory changes | Autouse fixture compares `os.environ` and the working directory before and after each test, fails the test and restores the state | Probe tests |
-| No silent loss of FFmpeg tests | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1` makes missing FFmpeg a session error (exit 4) instead of skipped tests (52 at the time of the check, 55 now) | Run with FFmpeg removed from `PATH` |
+| No silent loss of FFmpeg tests | `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1` makes missing FFmpeg a session error (exit 4) instead of skipped tests (52 at the time of the check, 92 now) | Run with FFmpeg removed from `PATH` |
 | No dependence on private data or model weights | Audio is generated in `tmp_path`; transcripts are synthetic; no test reads `data/` or model weights | Code review; repository guard |
 | Order independence | Full suite passed in normal order, reversed, three shuffle seeds and file by file, with `RuntimeWarning` treated as an error | Temporary ordering plugin (not committed) |
 | Determinism | Fixed seeds for property-style tests; no `sleep`; no timing-sensitive assertions (only `processing_seconds > 0`) | Code review |
@@ -129,7 +138,7 @@ The **repository write guard** has its own limits:
   - fake `mlx_whisper`, `numpy` and `huggingface_hub` modules, so MLX behaviour is testable on Linux without weights;
   - a fake recognition backend for the engine and CLI.
 - **Each fake is complemented by a real integration test** where one is possible:
-  - FFmpeg: 55 tests with the real executables;
+  - FFmpeg: 92 tests with the real executables;
   - the real `mlx_whisper` import (1 test);
   - the real file system for hard links, symlinks and Unicode names.
 - **What no automated test covers:** real MLX inference. The recognition backend's output parsing is tested with recorded-shape fake results, and real inference was validated manually (Steps 3.3B–3.6A: byte-identical output across runs).
@@ -179,10 +188,12 @@ In the final review, a 17th mutation reintroduced the defective "destination exi
 
 ## 7. Coverage policy
 
-- **Thresholds:** branch coverage is on (`[tool.coverage.run] branch = true`), and `fail_under = 90` stays the minimum. Current coverage is 100% (1,050 statements, 228 branches).
-- **Exclusions:** there are two `# pragma: no cover` lines, both justified:
+- **Thresholds:** branch coverage is on (`[tool.coverage.run] branch = true`), and `fail_under = 90` stays the minimum. Current coverage is 100% (2,511 statements, 514 branches, Step 3.9.4A).
+- **Exclusions:** there are four `# pragma: no cover` lines, all justified:
   - the `PackageNotFoundError` fallback, which is only reachable when running from an uninstalled tree;
-  - the unreachable `else` branch of the exhaustive backend enum.
+  - the unreachable `else` branch of the exhaustive backend enum;
+  - the benchmark worker's `if __name__ == "__main__":` line, which only runs in a child process (tested there);
+  - the macOS-only Objective-C call that reads `NSProcessInfo.thermalState`; it is exercised by a macOS-only test, and the code around it (platform check, error handling, value validation) is tested everywhere with an injected reader.
 
   The `if TYPE_CHECKING:` exclusion pattern currently matches nothing.
 - **Is 100% meaningful?** Mutation testing shows the critical lines are asserted, not just executed. Coverage is not a goal in itself: tests were added only for real gaps, and the threshold is not raised to 100%, so legitimate refactoring is not blocked.

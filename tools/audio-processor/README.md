@@ -298,13 +298,24 @@ After the one-time model download, transcription works fully offline. Setting `H
 
 ### Known limitations
 
-- **Limited real validation:** real inference has been run on one 59.5 s read-speech sample only (see [Transcription engine](../../docs/architecture/transcription-engine.md#6-measured-performance)). Accuracy has not been measured against reference transcripts. Automated tests use mocked backends and never load model weights.
+- **Limited real validation:** real inference has been run on one 59.5 s read-speech sample only (see [Transcription engine](../../docs/architecture/transcription-engine.md#6-measured-performance)). Accuracy has not been measured against reference transcripts. Automated tests use mocked backends and never load model weights. A [benchmark harness](#benchmarking) for comparing models now exists, but no benchmark results do.
 - **Window-level metrics:** `avg_logprob`, `no_speech_probability` and `compression_ratio` are per 30-second decoding window and repeat across segments; they are not per-sentence confidence. Word `probability` is model confidence, not accuracy.
 - **Whole-file processing:** the entire preprocessed file is loaded into memory as float32 samples (about 230 MB per hour of audio, plus short-lived conversion copies and the model itself), and nothing is streamed or chunked.
 - **Machine-generated timing:** word timestamps come from Whisper's alignment and can be imprecise; `probability` values are model confidences, not accuracy guarantees.
 - **Timestamp tolerances:** the defaults are initial values based on one real sample. Validation checks timing structure, not whether a word was actually spoken at that time.
 - **Fixed options:** decoding settings such as temperature fallback and beam size use MLX Whisper's defaults and are not configurable yet.
 - **Large dependency set:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which makes the extra large.
+
+### Benchmarking
+
+`python -m audio_processor.benchmark` compares pinned, hash-verified MLX Whisper models on one audio file: timing, real-time factor, memory, timestamp validity, output consistency, and WER/CER against an optional human-verified reference. It runs offline and sequentially, never downloads models, enforces disk, memory-pressure and timeout limits, and writes private JSON reports to the git-ignored `data/benchmarks/`. It does not change production transcription. See the [Whisper benchmark runbook](../../docs/runbooks/whisper-benchmark.md).
+
+```bash
+uv sync --locked --extra mlx
+uv run python -m audio_processor.benchmark verify --model small
+uv run python -m audio_processor.benchmark run --audio ../../data/audio/sample.m4a \
+  --model small --output-dir ../../data/benchmarks
+```
 
 ## Troubleshooting
 
@@ -411,9 +422,21 @@ tools/audio-processor/
 │   ├── pipeline.py        # transcribe_to_file(): end-to-end pipeline
 │   ├── safe_output.py     # atomic, non-overwriting output publication
 │   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon)
+│   ├── benchmark/         # Whisper benchmark harness (python -m audio_processor.benchmark)
+│   │   ├── cli.py         # run, models, verify commands
+│   │   ├── runner.py      # preflight, sequential supervision, termination, reports
+│   │   ├── worker.py      # child process: integrity gate, offline guard, timed runs
+│   │   ├── integrity.py   # trusted model registry, SHA-256 verification
+│   │   ├── system.py      # macOS memory pressure, swap, disk, environment
+│   │   ├── text_metrics.py # Danish normalization, WER and CER
+│   │   ├── metrics.py     # measured / estimated / unavailable metric values
+│   │   ├── provenance.py  # Git commit, clean/dirty source and source fingerprint
+│   │   └── report.py      # JSON report schema
 │   └── py.typed           # PEP 561 typing marker
 └── tests/
     ├── conftest.py                       # synthetic audio fixtures, mocked FFprobe output
+    ├── benchmark_support.py              # synthetic model snapshots, fake backends and probes
+    ├── test_benchmark_*.py               # benchmark harness (6 files)
     ├── test_cli.py
     ├── test_cli_commands.py
     ├── test_cli_transcribe.py            # transcribe command (mocked backend)

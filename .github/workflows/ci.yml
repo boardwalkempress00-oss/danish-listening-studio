@@ -160,8 +160,13 @@ jobs:
 
       - name: Install FFmpeg
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          if command -v ffmpeg >/dev/null 2>&1 && \
+              command -v ffprobe >/dev/null 2>&1; then
+            echo "FFmpeg and FFprobe are already installed."
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
 
       - name: Verify runner environment
         run: |

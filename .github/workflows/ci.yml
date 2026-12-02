@@ -140,6 +140,12 @@ jobs:
     env:
       AUDIO_PROCESSOR_REQUIRE_FFMPEG: "1"
       PYTHONUTF8: "1"
+      # Static LGPLv3 FFmpeg/FFprobe from FFmpeg-Builds (formerly BtbN/FFmpeg-Builds).
+      # Pin a month-end autobuild: those are retained for two years (this one until ~2028-11-30).
+      FFMPEG_RELEASE_TAG: "autobuild-2026-11-30-12-45"
+      FFMPEG_BUILD: "ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1"
+      # SHA-256 of ${FFMPEG_BUILD}.tar.xz; matches the release checksums.sha256 and the GitHub asset digest.
+      FFMPEG_SHA256: "bf268ec74d429d326b1aabcce78012d463f383ada0a2d1c438f9343a753cb1d6"
 
     steps:
       - name: Checkout repository
@@ -158,15 +164,81 @@ jobs:
       - name: Install Python
         run: uv python install 3.12.13
 
-      - name: Install FFmpeg
+      - name: Install FFmpeg (pinned, checksum-verified)
+        timeout-minutes: 5
         run: |
-          if command -v ffmpeg >/dev/null 2>&1 && \
-              command -v ffprobe >/dev/null 2>&1; then
-            echo "FFmpeg and FFprobe are already installed."
-          else
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends ffmpeg
+          archive="${FFMPEG_BUILD}.tar.xz"
+          archive_path="${RUNNER_TEMP}/${archive}"
+          url="https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/${FFMPEG_RELEASE_TAG}/${archive}"
+          install_dir="${RUNNER_TEMP}/ffmpeg/bin"
+
+          if [[ ! "${FFMPEG_SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::FFMPEG_SHA256 must be exactly 64 lowercase hexadecimal characters."
+            exit 1
           fi
+
+          if ! curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
+              --connect-timeout 20 --max-time 180 --output "${archive_path}" "${url}"; then
+            echo "::error::Could not download pinned FFmpeg build ${FFMPEG_BUILD} (${FFMPEG_RELEASE_TAG}). Update FFMPEG_RELEASE_TAG, FFMPEG_BUILD and FFMPEG_SHA256 together; there is no unverified fallback."
+            exit 1
+          fi
+
+          # Verify before extracting or executing anything from the archive.
+          if ! echo "${FFMPEG_SHA256}  ${archive_path}" | sha256sum --check --strict; then
+            echo "::error::Checksum mismatch for ${archive}. Refusing to use it."
+            exit 1
+          fi
+
+          # Extract only the two named executables into a fresh directory.
+          rm -rf "${install_dir}"
+          mkdir -p "${install_dir}"
+          if ! tar --extract --xz --no-same-owner --file "${archive_path}" --directory "${install_dir}" \
+              --strip-components=2 "${FFMPEG_BUILD}/bin/ffmpeg" "${FFMPEG_BUILD}/bin/ffprobe"; then
+            echo "::error::Could not extract ffmpeg and ffprobe from ${archive}."
+            exit 1
+          fi
+          rm -f "${archive_path}"
+
+          for tool in ffmpeg ffprobe; do
+            if [[ ! -f "${install_dir}/${tool}" || -L "${install_dir}/${tool}" || ! -x "${install_dir}/${tool}" ]]; then
+              echo "::error::Extracted ${tool} is not a regular executable file."
+              exit 1
+            fi
+          done
+          echo "${install_dir}" >> "${GITHUB_PATH}"
+
+      - name: Verify FFmpeg build and required components
+        run: |
+          expected_dir="${RUNNER_TEMP}/ffmpeg/bin"
+          for tool in ffmpeg ffprobe; do
+            resolved="$(command -v "${tool}" || true)"
+            if [[ "${resolved}" != "${expected_dir}/${tool}" ]]; then
+              echo "::error::${tool} resolves to '${resolved}', not the pinned build in ${expected_dir}."
+              exit 1
+            fi
+          done
+
+          # Components used by tests/conftest.py (synthetic audio) and audio_processor.preprocessing.
+          missing=0
+          check() { # check <kind> <Label> <name>...
+            local kind="$1" label="$2" name output
+            shift 2
+            for name in "$@"; do
+              output="$(ffmpeg -hide_banner -h "${kind}=${name}" 2>&1 || true)"
+              if [[ "${output%%$'\n'*}" != "${label} "* ]]; then
+                echo "::error::Pinned FFmpeg lacks required ${kind}: ${name}"
+                missing=1
+              fi
+            done
+          }
+          check encoder Encoder libmp3lame aac flac pcm_s16le
+          check muxer Muxer mp3 ipod adts flac wav
+          check demuxer Demuxer mp3 wav mov aac flac lavfi
+          check filter Filter sine
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "All required FFmpeg components are present."
 
       - name: Verify runner environment
         run: |

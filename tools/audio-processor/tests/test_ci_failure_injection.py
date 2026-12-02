@@ -1,5 +1,7 @@
 """Temporary CI failure injection test."""
 
+import pytest
+
 
 def test_ci_failure_injection() -> None:
-    assert False, "Intentional CI failure injection"
+    pytest.fail("Intentional CI failure injection")

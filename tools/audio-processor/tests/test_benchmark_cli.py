@@ -1,6 +1,9 @@
 """Benchmark command line: exit codes, refusals and summaries (no real models or downloads)."""
 
+import os
+import re
 import runpy
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +23,17 @@ from tests.conftest import AudioFactory
 pytestmark = pytest.mark.cli
 
 cli_runner = CliRunner(env={"COLUMNS": "120", "NO_COLOR": "1", "TERM": "dumb"})
+
+MODULE_PROG_NAME = "python -m audio_processor.benchmark"
+#: SGR (colour and style) sequences: Typer/Rich emit them when a terminal is forced, for
+#: example by ``GITHUB_ACTIONS``, ``FORCE_COLOR`` or ``PY_COLORS``, even when not on a TTY.
+ANSI_SGR = re.compile(r"\x1b\[[0-9;]*m")
+#: Variables that switch Typer/Rich colour output on or off.
+COLOUR_VARIABLES = ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS", "NO_COLOR", "TTY_COMPATIBLE")
+
+
+def strip_ansi(text: str) -> str:
+    return ANSI_SGR.sub("", text)
 
 
 def invoke(*args: str) -> tuple[int, str, str]:
@@ -277,7 +291,44 @@ def test_module_execution_runs_the_benchmark_cli(
         runpy.run_module("audio_processor.benchmark", run_name="__main__", alter_sys=True)
 
     assert caught.value.code == 0
-    assert "python -m audio_processor.benchmark" in capsys.readouterr().out
+    assert MODULE_PROG_NAME in strip_ansi(capsys.readouterr().out)
+
+
+@pytest.mark.subprocess
+@pytest.mark.parametrize(
+    ("colour_environment", "coloured"),
+    [
+        ({}, False),
+        ({"GITHUB_ACTIONS": "true"}, True),
+        ({"FORCE_COLOR": "1"}, True),
+    ],
+    ids=["plain", "github-actions", "force-color"],
+)
+def test_module_help_is_readable_with_and_without_forced_colour(
+    colour_environment: dict[str, str], coloured: bool
+) -> None:
+    """A fresh interpreter, so Typer reads the colour variables at import as it does in CI."""
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in COLOUR_VARIABLES and not key.startswith("_TYPER")
+    }
+    environment.update({"COLUMNS": "120", "TERM": "xterm-256color", **colour_environment})
+
+    completed = subprocess.run(
+        [sys.executable, "-m", "audio_processor.benchmark", "--help"],
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+        timeout=60,
+        env=environment,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert MODULE_PROG_NAME in strip_ansi(completed.stdout)
+    # Coloured cases really are styled, and the unnormalised check would fail on them.
+    assert (ANSI_SGR.search(completed.stdout) is not None) is coloured
+    assert (MODULE_PROG_NAME in completed.stdout) is not coloured
 
 
 def test_summary_of_a_report_without_session_or_provenance_data(

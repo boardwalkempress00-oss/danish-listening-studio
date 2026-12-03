@@ -111,13 +111,15 @@ if [[ "${environment}" == "check" ]]; then
   exit 0
 fi
 if [[ "${environment}" == "verify-deploy-token" || "${environment}" == "push-deploy-token" ]]; then
+  target="${2:-}"
+  if [[ "${environment}" == "push-deploy-token" && ! "${target}" =~ ^(dev|test|prod)$ ]]; then
+    fail "usage: terraform.sh push-deploy-token <dev|test|prod>"
+  fi
   [[ "${deploy}" == "set" ]] || fail "DLS_DEPLOY_API_TOKEN is missing in ${FILE}"
   # Passed in the environment of this one command only, never as an argument.
   DLS_DEPLOY_TOKEN_CHECK="${deploy_token}" node "${ROOT}/scripts/infra/deploy-token-check.mjs" ||
     fail "the deployment token did not pass its check; nothing was sent to GitHub"
   [[ "${environment}" == "verify-deploy-token" ]] && exit 0
-  target="${2:-}"
-  [[ "${target}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh push-deploy-token <dev|test|prod>"
   # printf is a shell builtin: the token reaches gh on stdin, never in a process argument list.
   printf '%s' "${deploy_token}" | gh secret set CLOUDFLARE_API_TOKEN --env "${target}"
   echo "GitHub secret CLOUDFLARE_API_TOKEN set for environment ${target} (value not shown)."

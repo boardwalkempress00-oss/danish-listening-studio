@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Runs Terraform for one environment with the Cloudflare credentials from a protected file
+# outside the repository, without printing them or passing them as command-line arguments.
+#
+#   scripts/infra/terraform.sh <dev|test|prod> <terraform arguments...>
+#   scripts/infra/terraform.sh dev init
+#   scripts/infra/terraform.sh dev plan -out=tfplan
+#   scripts/infra/terraform.sh check        # validates the credential file, prints names only
+#
+# Credential file: $DLS_CREDENTIALS_FILE, default ~/.config/danish-listening-studio/cloudflare.env
+# (template: scripts/infra/cloudflare.env.example). It must belong to you, with mode 600 in a
+# directory with mode 700. It is parsed, never executed: only the names below are accepted.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+FILE="${DLS_CREDENTIALS_FILE:-${HOME}/.config/danish-listening-studio/cloudflare.env}"
+ALLOWED=(CLOUDFLARE_ACCOUNT_ID R2_S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY CLOUDFLARE_API_TOKEN)
+# Needed for every Terraform command (state access) and for plan/apply (provider).
+STATE_NAMES=(CLOUDFLARE_ACCOUNT_ID R2_S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY)
+
+fail() {
+  echo "terraform.sh: $*" >&2
+  exit 1
+}
+
+# GNU stat first (Linux); BSD stat (macOS) rejects -c and falls through.
+mode_of() {
+  stat -c '%a' "$1" 2>/dev/null || stat -f '%Lp' "$1"
+}
+
+owner_of() {
+  stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1"
+}
+
+[[ -f "${FILE}" && ! -L "${FILE}" ]] || fail "credential file not found (or a symlink): ${FILE}"
+[[ "$(owner_of "${FILE}")" == "$(id -u)" ]] || fail "${FILE} must be owned by you"
+[[ "$(mode_of "${FILE}")" == "600" ]] || fail "${FILE} must have mode 600 (chmod 600 '${FILE}')"
+[[ "$(mode_of "$(dirname "${FILE}")")" == "700" ]] ||
+  fail "$(dirname "${FILE}") must have mode 700 (chmod 700 '$(dirname "${FILE}")')"
+if git -C "$(dirname "${FILE}")" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  fail "${FILE} is inside a Git working tree; keep it outside any repository"
+fi
+
+# Bash 3.2 compatible (macOS): one variable per accepted name, prefixed with v_.
+v_CLOUDFLARE_ACCOUNT_ID=""
+v_R2_S3_ENDPOINT=""
+v_AWS_ACCESS_KEY_ID=""
+v_AWS_SECRET_ACCESS_KEY=""
+v_CLOUDFLARE_API_TOKEN=""
+line_number=0
+while IFS= read -r line || [[ -n "${line}" ]]; do
+  line_number=$((line_number + 1))
+  line="${line%$'\r'}"
+  [[ -z "${line//[[:space:]]/}" || "${line}" =~ ^[[:space:]]*# ]] && continue
+  [[ "${line}" =~ ^([A-Z0-9_]+)=(.*)$ ]] || fail "line ${line_number}: expected NAME=value"
+  name="${BASH_REMATCH[1]}"
+  value="${BASH_REMATCH[2]}"
+  allowed=false
+  for candidate in "${ALLOWED[@]}"; do [[ "${candidate}" == "${name}" ]] && allowed=true; done
+  [[ "${allowed}" == true ]] || fail "line ${line_number}: unknown name ${name}"
+  # Optional surrounding quotes.
+  if [[ "${value}" =~ ^\"(.*)\"$ || "${value}" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+  printf -v "v_${name}" '%s' "${value}"
+done <"${FILE}"
+
+present() {
+  local variable="v_$1"
+  local value="${!variable}"
+  [[ -n "${value}" && "${value}" != REPLACE_* ]]
+}
+
+missing=()
+for name in "${STATE_NAMES[@]}"; do present "${name}" || missing+=("${name}"); done
+((${#missing[@]} == 0)) || fail "missing in ${FILE}: ${missing[*]}"
+
+account="${v_CLOUDFLARE_ACCOUNT_ID}"
+endpoint="${v_R2_S3_ENDPOINT%/}"
+[[ "${account}" =~ ^[0-9a-f]{32}$ ]] || fail "CLOUDFLARE_ACCOUNT_ID must be 32 lowercase hex characters"
+[[ "${endpoint}" =~ ^https://${account}(\.[a-z]+)?\.r2\.cloudflarestorage\.com$ ]] ||
+  fail "R2_S3_ENDPOINT must be https://<CLOUDFLARE_ACCOUNT_ID>[.<jurisdiction>].r2.cloudflarestorage.com"
+
+export AWS_ACCESS_KEY_ID="${v_AWS_ACCESS_KEY_ID}"
+export AWS_SECRET_ACCESS_KEY="${v_AWS_SECRET_ACCESS_KEY}"
+export AWS_ENDPOINT_URL_S3="${endpoint}"
+export TF_VAR_account_id="${account}"
+export CLOUDFLARE_ACCOUNT_ID="${account}"
+if present CLOUDFLARE_API_TOKEN; then
+  export CLOUDFLARE_API_TOKEN="${v_CLOUDFLARE_API_TOKEN}"
+  provider="set"
+else
+  unset CLOUDFLARE_API_TOKEN
+  provider="missing (needed for plan and apply)"
+fi
+unset v_CLOUDFLARE_ACCOUNT_ID v_R2_S3_ENDPOINT v_AWS_ACCESS_KEY_ID v_AWS_SECRET_ACCESS_KEY v_CLOUDFLARE_API_TOKEN
+
+environment="${1:-}"
+if [[ "${environment}" == "check" ]]; then
+  echo "Credential file ${FILE}: OK (mode 600, outside Git)."
+  echo "  CLOUDFLARE_ACCOUNT_ID, R2_S3_ENDPOINT, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: set"
+  echo "  CLOUDFLARE_API_TOKEN: ${provider}"
+  exit 0
+fi
+[[ "${environment}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh <dev|test|prod|check> <terraform arguments...>"
+shift
+exec terraform -chdir="${ROOT}/infrastructure/terraform/environments/${environment}" "$@"

@@ -26,12 +26,12 @@ The Worker script, its bindings, static assets and D1 migrations are deployed by
 ## Manual prerequisites, tokens and apply procedure
 
 - **One-time account setup:** Zero Trust team domain, One-time PIN, R2 subscription, the state bucket `dls-terraform-state`, billing notifications, and least-privilege tokens. See the [Cloudflare onboarding guide](../../docs/runbooks/cloudflare-onboarding.md).
-- **Provisioning per environment:** `backend.hcl`, `terraform.tfvars`, plan review, apply, encrypted state backup, and copying the outputs to GitHub. See the [production runbook](../../docs/runbooks/production.md#2-provision-an-environment-terraform).
+- **Provisioning per environment:** `terraform.tfvars`, `scripts/infra/terraform.sh` with the protected credential file, plan review, apply, encrypted state backup, and copying the outputs to GitHub. See the [production runbook](../../docs/runbooks/production.md#2-provision-an-environment-terraform).
 - **Decisions:** [ADR 0010](../../docs/architecture/adr/0010-production-release.md).
 
 | Credential | Used by | Permissions |
 | --- | --- | --- |
-| `dls-terraform` API token (`CLOUDFLARE_API_TOKEN`) | Terraform, owner's machine | Account: D1 Edit, Workers R2 Storage Edit, Access: Apps and Policies Edit, Access: Service Tokens Edit |
+| `dls-terraform` API token (`CLOUDFLARE_API_TOKEN` in the credential file) | Terraform, owner's machine | Account: D1 Edit, Workers R2 Storage Edit, Access: Apps and Policies Edit, Access: Service Tokens Edit |
 | R2 state token (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`) | Terraform backend | Object Read & Write on `dls-terraform-state` only |
 | `dls-deploy` API token (GitHub environment secret) | Deploy workflow (Wrangler) | Account: Workers Scripts Edit, D1 Edit; Zone: Workers Routes Edit with a custom domain |
 
@@ -62,7 +62,7 @@ These are Cloudflare-published limits at the time of writing and **may change**;
 Safeguards:
 
 - No paid features are enabled, and read replication and the r2.dev domain are off.
-- The Worker enforces a per-environment storage quota (`MAX_STORAGE_BYTES`). The quotas are dev 1 GiB, test 1 GiB and prod 7 GiB, 9 GiB in total, which is below the R2 free tier.
+- The Worker enforces a per-environment storage quota (`MAX_STORAGE_BYTES`). The quotas are dev 250 MiB, test 250 MiB and prod 2 GiB, 2.49 GiB in total. That leaves headroom under the 10 GB R2 free tier next to the account's other buckets (about 6.5 GB). This lowers the risk of charges but does not guarantee zero charges; see ADR 0010.
 - The daily Monitor workflow warns when storage reaches 80% of a quota.
 - Cloudflare billing notifications are enabled manually during onboarding.
 

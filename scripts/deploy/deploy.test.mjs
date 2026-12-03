@@ -56,14 +56,18 @@ test("renders a workers.dev configuration without routes", () => {
 test("prod keeps its own resources and quota", () => {
   const config = renderConfig(template, "prod", inputs({ DLS_APP_HOSTNAME: "lytte.example.com" }));
   assert.equal(config.r2_buckets[0].bucket_name, "dls-prod-media");
-  assert.equal(config.vars.MAX_STORAGE_BYTES, String(7 * 2 ** 30));
+  assert.equal(config.vars.MAX_STORAGE_BYTES, String(2 * 2 ** 30));
 });
 
-test("the storage quotas stay below the 10 GB R2 free tier together", () => {
-  const total = ["dev", "test", "prod"]
-    .map((name) => Number(template.env[name].vars.MAX_STORAGE_BYTES))
-    .reduce((sum, bytes) => sum + bytes, 0);
-  assert.ok(total < 10e9, `${total} bytes`);
+test("the storage quotas stay within the agreed budget (ADR 0010)", () => {
+  const quota = (name) => Number(template.env[name].vars.MAX_STORAGE_BYTES);
+  assert.equal(quota("dev"), 250 * 2 ** 20);
+  assert.equal(quota("test"), 250 * 2 ** 20);
+  assert.equal(quota("prod"), 2 * 2 ** 30);
+  // With ~6.5 GB already used by other buckets, the app may add at most ~2.7 GB to stay under
+  // the 10 GB-month R2 free tier with headroom.
+  const total = quota("dev") + quota("test") + quota("prod");
+  assert.ok(total <= 2.7e9, `${total} bytes`);
 });
 
 test("refuses missing, placeholder or invalid inputs without echoing values", () => {

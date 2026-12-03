@@ -43,7 +43,7 @@ Milestone 2 delivers the private backend for a single-user application on Cloudf
    - **Wrangler** deploys the Worker code and applies D1 migrations, because it bundles the code and tracks migrations.
 10. **Cost control:**
     - The Workers Free plan has no overage, and R2 and D1 are used within their free allowances.
-    - The Worker enforces a per-environment storage quota (`MAX_STORAGE_BYTES`: 1 GiB for DEV and TEST, 8 GiB for PROD) and per-upload limits (95 MiB of audio, 5 MiB of transcript).
+    - The Worker enforces a per-environment storage quota (`MAX_STORAGE_BYTES`: 250 MiB for DEV and TEST, 2 GiB for PROD since [ADR 0010](0010-production-release.md)) and per-upload limits (95 MiB of audio, 5 MiB of transcript).
     - `workers.dev` and preview URLs are disabled.
 
 ## Alternatives considered

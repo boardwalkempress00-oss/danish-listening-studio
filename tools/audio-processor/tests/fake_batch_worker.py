@@ -7,7 +7,8 @@ Behaviour per stage comes from the JSON file named by ``FAKE_WORKER_SCRIPT``::
 Actions: ``ok`` (write a valid output and a completed result), ``fail`` (a reported
 failure), ``crash`` (exit without a result), ``crash_once`` (crash on the first attempt per
 input, then ``ok``), ``sleep`` (hang until stopped), ``wrong_id`` (``ok`` with another
-transcript identifier), ``zero_word`` (``ok`` with a zero-duration word), ``no_output``
+transcript identifier), ``zero_word`` (``ok`` with a zero-duration word), ``copy``
+(translations equal to the Danish text), ``no_output``
 (report success without writing the output).
 A per-input override can be given as ``{"translate:<input file stem>": "fail"}``.
 """
@@ -41,11 +42,12 @@ def _danish(transcript_id: str, *, zero_word: bool = False) -> bytes:
     return dumps(validate_data(data)).encode()
 
 
-def _english(source: Path) -> bytes:
+def _english(source: Path, *, copy: bool = False) -> bytes:
     data = loads(source.read_bytes()).model_dump(mode="json")
     for segment in data["segments"]:
         if any(character.isalnum() for character in segment["text"]):
-            segment["translations"]["en"] = {"text": f"EN({segment['text']})"}
+            text = segment["text"] if copy else f"EN({segment['text']})"
+            segment["translations"]["en"] = {"text": text}
     return dumps(validate_data(data)).encode()
 
 
@@ -75,7 +77,7 @@ def main() -> int:
                     transcript_id = "00000000-0000-4000-8000-000000000000"
                 job.output_path.write_bytes(_danish(transcript_id, zero_word=action == "zero_word"))
             else:
-                job.output_path.write_bytes(_english(job.input_path))
+                job.output_path.write_bytes(_english(job.input_path, copy=action == "copy"))
         result = StageResult(
             stage=job.stage,
             status="completed",

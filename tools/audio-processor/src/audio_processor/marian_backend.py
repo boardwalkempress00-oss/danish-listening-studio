@@ -174,6 +174,11 @@ def verify_translation_model(directory: Path, model: TranslationModel = TRANSLAT
             )
 
 
+#: Decoding defaults. They are part of the batch processing profile (output-affecting).
+DEFAULT_NUM_BEAMS = 4
+DEFAULT_MAX_NEW_TOKENS = 256
+
+
 class MarianTranslationBackend:
     """Danish-to-English segment translation with the pinned OPUS-MT model.
 
@@ -191,8 +196,8 @@ class MarianTranslationBackend:
         *,
         model_path: Path | None = None,
         device: Device = "auto",
-        num_beams: int = 4,
-        max_new_tokens: int = 256,
+        num_beams: int = DEFAULT_NUM_BEAMS,
+        max_new_tokens: int = DEFAULT_MAX_NEW_TOKENS,
         model: TranslationModel = TRANSLATION_MODEL,
     ) -> None:
         if device not in ("auto", "cpu", "mps"):

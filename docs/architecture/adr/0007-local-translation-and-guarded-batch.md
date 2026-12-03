@@ -17,7 +17,7 @@ The [transcript contract](../transcript-data-contract.md) already reserves a per
 
 1. **Model:** [`Helsinki-NLP/opus-mt-tc-big-gmq-en`](https://huggingface.co/Helsinki-NLP/opus-mt-tc-big-gmq-en), revision `b243b46fc9e1eaf068ae0d8ae896ac1acd7d2380`.
    - It is a transformer-big Marian model with about 240M parameters, run with Hugging Face Transformers on MPS, or on CPU as a fallback.
-   - **Licence:** CC-BY-4.0. Attribution is required wherever translations are shown: "Translations by OPUS-MT (Helsinki-NLP), CC-BY-4.0".
+   - **Licence:** CC-BY-4.0. Attribution is required wherever translations are shown ([THIRD_PARTY_NOTICES.md](../../../THIRD_PARTY_NOTICES.md)).
    - **Size:** 8 files, 467,950,598 bytes, of which 465,012,530 bytes are float16 safetensors weights.
    - **Published quality (dan→eng):** BLEU 65.9 on Tatoeba and 49.3 on FLORES-101.
 2. **Pinned and verified:** every file's size and SHA-256 is pinned in `marian_backend.py`. They are checked before loading, and any mismatch fails closed. The weights are loaded with `use_safetensors=True`, so pickle is never executed. The model is never downloaded implicitly.
@@ -34,8 +34,10 @@ The [transcript contract](../transcript-data-contract.md) already reserves a per
 2. **Process isolation:** each stage (transcribe, translate) runs in its own child process and process group. That process is offline (offline environment plus a network guard). Stopping it sends SIGTERM, then SIGKILL after 30 s. Model memory is released when the child exits.
 3. **Idempotency:**
    - A lesson is keyed by the audio's SHA-256: `lesson_id` is its first 32 hex digits, and `transcript_id` is a UUIDv5 of it.
-   - A stage output that exists and validates is reused, never regenerated.
-   - The manifest is written last and marks completion, so a completed lesson is skipped.
+   - Outputs are also keyed by the **processing profile**: the pipeline version, the resolved Whisper model and revision, and the translation model, revision and decoding settings. Each profile writes to `lessons/<lesson_id>/<profile fingerprint>/`, so outputs of another model or configuration are never reused. The MLX cache limit and the translation device are excluded, because they do not change what is computed. Local model directories are identified by name only.
+   - Within a profile, a stage output that exists and validates is reused, never regenerated.
+   - The manifest is written last and marks completion. Before a completed lesson is skipped, its manifest must match the profile and the transcript's SHA-256 must match the manifest. Otherwise the file fails and nothing is overwritten.
+   - A lesson is completed only if every speech segment has an English translation.
    - Files are published atomically, without overwriting. Concurrent batches on one output directory are prevented by a lock.
 4. **Retries:** a crashed worker (no result) is retried once. A reported failure is not retried. A failure in one file does not stop the others.
 5. **Quality warnings:** the manifest flags gaps of 10 s or more between segments, sparse segments (8 s or longer with fewer than 0.5 words per second) and zero-duration words. These warnings help locate possible omissions; they do not fix them.
@@ -64,13 +66,13 @@ The [transcript contract](../transcript-data-contract.md) already reserves a per
 - Translation adds an optional `translate` extra (Transformers, SentencePiece, and PyTorch, which `mlx-whisper` already brings in). It is supported on Apple Silicon only, like `mlx`.
 - Child processes add model-load time to every stage: a few seconds per file.
 - Translation is segment-level only, with no word-level alignment between the languages.
-- Reuse does not consider the model revision: changing the model does not reprocess existing lessons.
+- Outputs of each processing profile are stored separately, so a model change reprocesses every lesson and keeps the old outputs. Old variants are not cleaned up automatically.
 - Single-file `transcribe` and `translate` are not resource-guarded.
-- Translation quality on this project's audio has been checked only on a small sample.
+- Translation quality on this project's audio has been checked on one 59.5 s sample: 8 of 12 segments were accurate. Errors came from Whisper misspellings and from literal translation of proper nouns and specialist terms.
 
 ## Mitigation strategies
 
-- **Model revision not in the reuse key:** reprocess with a new output directory. The manifest records the models used.
+- **Configuration changes:** outputs are keyed by a processing-profile fingerprint (see Decision, Batch processing, 3), so stale outputs are never reused.
 - **Possible omissions and zero-duration words:** the quality warnings point to the places to review. They do not fix them.
 - **Unguarded single-file commands:** use `batch` for real workloads.
 - **Integrity:** pinned hashes are checked before every load. The verification-to-load race is not resolved, and it also applies to this model.

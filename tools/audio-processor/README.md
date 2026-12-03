@@ -120,7 +120,7 @@ uv run --locked --extra mlx --extra translate audio-processor batch ../../data/a
 
 - **`translate`:** adds `translations.en` to every speech segment. Danish text, timestamps and words are unchanged.
 - **`batch`:**
-  - Writes `lessons/<lesson_id>/` (Danish transcript, bilingual transcript, manifest) and a report in `reports/`.
+  - Writes `lessons/<lesson_id>/<profile fingerprint>/` (Danish transcript, bilingual transcript, manifest) and a report in `reports/`. A different model or configuration gets its own profile and never reuses old outputs.
   - Lessons are keyed by the audio's SHA-256, so completed lessons are skipped and an interrupted batch resumes.
   - Each stage runs in a supervised, offline child process. Memory pressure, swap growth, disk space and a timeout are checked.
   - The manifest records quality warnings: long gaps, sparse segments and zero-duration words.

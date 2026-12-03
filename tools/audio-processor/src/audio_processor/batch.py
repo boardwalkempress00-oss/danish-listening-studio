@@ -3,7 +3,7 @@
 Output layout (``OUTPUT_DIR`` must be outside the repository or ignored by Git)::
 
     OUTPUT_DIR/
-      lessons/<lesson_id>/
+      lessons/<lesson_id>/<profile fingerprint>/
         transcript.da.json   Danish transcript (stage 1, kept so a failed translation resumes)
         transcript.json      final transcript: Danish with English segment translations
         manifest.json        written last; its presence marks the lesson complete
@@ -13,10 +13,14 @@ Output layout (``OUTPUT_DIR`` must be outside the repository or ignored by Git):
 
 Identity and idempotency come from the **input**, not the output: ``lesson_id`` is derived
 from the SHA-256 of the audio bytes, and the transcript identifier is a UUID derived from it.
-A completed lesson is skipped on later runs, the same recording under two names is processed
-once, and a run that was stopped resumes from the last completed stage. Existing files are
-never overwritten. Because Whisper output can differ between processes, comparing outputs
-would not be a reliable identity; the input hash is.
+Outputs are further keyed by the fingerprint of the **processing profile** (pipeline
+version, resolved models and output-affecting settings), so a run with another model or
+configuration never reuses outputs produced under a different one. A completed lesson is
+skipped on later runs with the same profile (after checking its transcript hash), the same
+recording under two names is processed once, and a run that was stopped resumes from the
+last completed stage. Existing files are never overwritten. Because Whisper output can
+differ between processes, comparing outputs would not be a reliable identity; the input hash
+is.
 
 Every model stage runs in a supervised child process (:mod:`audio_processor.batch_worker`)
 under the production resource guard (:mod:`audio_processor.resources`). A resource stop ends
@@ -50,7 +54,14 @@ from audio_processor.errors import (
     ResourceLimitError,
 )
 from audio_processor.marian_backend import BACKEND_NAME as MARIAN_BACKEND
-from audio_processor.marian_backend import TRANSLATION_MODEL, offline_environment
+from audio_processor.marian_backend import (
+    DEFAULT_MAX_NEW_TOKENS,
+    DEFAULT_NUM_BEAMS,
+    TRANSLATION_MODEL,
+    MarianTranslationBackend,
+    offline_environment,
+)
+from audio_processor.mlx_backend import MlxWhisperBackend
 from audio_processor.preprocessing import SUPPORTED_EXTENSIONS, probe_audio
 from audio_processor.public_transcript import PublicTranscript, loads
 from audio_processor.resources import (
@@ -76,6 +87,7 @@ MANIFEST_FILE = "manifest.json"
 #: Namespace of transcript identifiers derived from the audio content hash (UUID version 5).
 LESSON_ID_NAMESPACE = uuid.UUID("0b4d0c1e-58a3-5e0a-9d55-6a3c1f2b7e41")
 LESSON_ID_HEX = 32
+PROFILE_FINGERPRINT_HEX = 16
 #: Quality heuristics (warnings only; they never fail a lesson).
 LONG_GAP_MS = 10_000
 SPARSE_SEGMENT_MIN_MS = 8_000
@@ -86,6 +98,9 @@ TRANSCRIBE_TIMEOUT_FACTOR = 1.0
 TRANSLATE_TIMEOUT_FACTOR = 0.5
 MAX_ATTEMPTS = 2
 _CHUNK = 1024 * 1024
+
+#: Bump when a change to the processing code changes its output, so old outputs are not reused.
+PIPELINE_VERSION = 1
 
 FileStatus = Literal["completed", "skipped", "failed", "stopped", "not_started"]
 
@@ -119,6 +134,7 @@ class QualityReport(BaseModel):
     zero_duration_words: NonNegativeInt
     long_gaps: tuple[Gap, ...]
     sparse_segments: tuple[SparseSegment, ...]
+    copied_translations: NonNegativeInt = 0
 
     @property
     def warnings(self) -> list[str]:
@@ -132,6 +148,11 @@ class QualityReport(BaseModel):
             )
         if self.zero_duration_words:
             result.append(f"{self.zero_duration_words} zero-duration word(s)")
+        if self.copied_translations:
+            result.append(
+                f"{self.copied_translations} translation(s) identical to the Danish text "
+                "(possibly untranslated)"
+            )
         return result
 
 
@@ -142,6 +163,44 @@ class AudioRecord(BaseModel):
     size_bytes: NonNegativeInt
     file_name: str
     duration_seconds: float = Field(ge=0)
+
+
+class TranscriptionProfile(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    backend: str
+    model: str = Field(description="owner/name@revision, or local:<directory name>.")
+
+
+class TranslationProfile(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    backend: str
+    model: str
+    target_language: str
+    num_beams: int
+    max_new_tokens: int
+
+
+class ProcessingProfile(BaseModel):
+    """Everything that determines a lesson's outputs, apart from the audio itself.
+
+    Deliberately excluded: the MLX cache limit and the translation device, which do not
+    change what is computed, and file names. Local model directories are identified by
+    name only (they are reported as unverified).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    profile_version: Literal[1] = 1
+    pipeline_version: int = PIPELINE_VERSION
+    transcription: TranscriptionProfile
+    translation: TranslationProfile | None
+
+    @property
+    def fingerprint(self) -> str:
+        canonical = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:PROFILE_FINGERPRINT_HEX]
 
 
 class LessonManifest(BaseModel):
@@ -155,6 +214,8 @@ class LessonManifest(BaseModel):
     created_at: str
     processor_version: str
     audio: AudioRecord
+    profile: ProcessingProfile
+    profile_fingerprint: str
     transcript_file: str
     transcript_sha256: str
     transcription: ModelRecord
@@ -182,6 +243,7 @@ class FileResult(BaseModel):
     status: FileStatus
     lesson_id: str | None = None
     audio_sha256: str | None = None
+    profile_fingerprint: str | None = None
     reason: str | None = None
     stages: list[StageRecord] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
@@ -199,6 +261,8 @@ class BatchReport(BaseModel):
     stop_reason: str | None = None
     stop_detail: str | None = None
     translate: bool
+    profile: ProcessingProfile | None = None
+    profile_fingerprint: str | None = None
     files: list[FileResult] = Field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
@@ -269,6 +333,7 @@ def assess_quality(transcript: PublicTranscript) -> QualityReport:
     - Long segments with very few words are how the suspected Whisper Medium omission on
       long audio appeared (about 25 s replaced by 2 words).
     - Zero-duration words cannot be highlighted for any visible time.
+    - An English text equal to the Danish text may mean the model copied its input.
     """
     gaps: list[Gap] = []
     previous_end, previous_index = 0, None
@@ -303,13 +368,75 @@ def assess_quality(transcript: PublicTranscript) -> QualityReport:
         zero_duration_words=sum(word.start_ms == word.end_ms for word in words),
         long_gaps=tuple(gaps),
         sparse_segments=tuple(sparse),
+        copied_translations=sum(
+            _comparable(translation.text) == _comparable(segment.text)
+            for segment in transcript.segments
+            for translation in segment.translations.values()
+            if any(character.isalpha() for character in segment.text)
+        ),
     )
+
+
+def _check_completed_lesson(
+    manifest: LessonManifest, lesson_dir: Path, lesson_id: str, profile: ProcessingProfile
+) -> None:
+    """Refuse a completed lesson whose record does not match this run or its own files."""
+    if (
+        manifest.lesson_id != lesson_id
+        or manifest.profile_fingerprint != profile.fingerprint
+        or manifest.profile != profile
+    ):
+        raise OutputFileError(
+            f"Lesson {lesson_id}: {MANIFEST_FILE} does not match this audio and processing "
+            "profile; inspect it manually."
+        )
+    final = lesson_dir / manifest.transcript_file
+    if manifest.transcript_file != FINAL_FILE or not final.is_file():
+        raise OutputFileError(f"Lesson {lesson_id}: {FINAL_FILE} is missing; inspect it manually.")
+    if sha256_of(final) != manifest.transcript_sha256:
+        raise OutputFileError(
+            f"Lesson {lesson_id}: {FINAL_FILE} was modified after completion; inspect it manually."
+        )
 
 
 def _missing_translation(document: PublicTranscript) -> bool:
     return any(
         contains_speech_text(segment.text) and TARGET_LANGUAGE not in segment.translations
         for segment in document.segments
+    )
+
+
+def _comparable(text: str) -> str:
+    return " ".join("".join(c for c in text.casefold() if c.isalnum() or c.isspace()).split())
+
+
+def processing_profile(options: BatchOptions) -> ProcessingProfile:
+    """The processing profile of ``options``. Loads nothing; validates the model options.
+
+    Raises:
+        BackendConfigurationError: Invalid or incompatible model options.
+    """
+    whisper = MlxWhisperBackend(
+        options.model,
+        revision=options.model_revision,
+        model_path=options.model_path,
+        mlx_cache_limit_mib=options.mlx_cache_limit_mib,
+    )
+    translation = None
+    if options.translate:
+        marian = MarianTranslationBackend(
+            model_path=options.translation_model_path, device=options.translation_device
+        )
+        translation = TranslationProfile(
+            backend=marian.name,
+            model=marian.model_id,
+            target_language=marian.target_language,
+            num_beams=DEFAULT_NUM_BEAMS,
+            max_new_tokens=DEFAULT_MAX_NEW_TOKENS,
+        )
+    return ProcessingProfile(
+        transcription=TranscriptionProfile(backend=whisper.name, model=whisper.model_id),
+        translation=translation,
     )
 
 
@@ -385,6 +512,7 @@ class BatchRunner:
     progress: Callable[[str], None] = lambda message: None
     command_runner: Callable[[Sequence[str]], str | None] = run_command
     _staging_root: Path | None = None
+    _profile: ProcessingProfile | None = None
 
     @property
     def output_dir(self) -> Path:
@@ -400,8 +528,13 @@ class BatchRunner:
         if not self.output_dir.is_dir():
             raise OutputFileError(f"Output directory {self.output_dir.name}/ does not exist.")
         check_output_location(self.output_dir, self.command_runner)
+        self._profile = processing_profile(self.options)
         report = BatchReport(
-            batch_id=secrets.token_hex(4), started_at=_now(), translate=self.options.translate
+            batch_id=secrets.token_hex(4),
+            started_at=_now(),
+            translate=self.options.translate,
+            profile=self._profile,
+            profile_fingerprint=self._profile.fingerprint,
         )
         with exclusive_lock(self.output_dir):
             for name in (LESSONS_DIR, REPORTS_DIR, STAGING_DIR):
@@ -458,7 +591,10 @@ class BatchRunner:
             result.reason = f"same audio as {seen[audio_sha256]} in this batch"
             return
         seen[audio_sha256] = path.name
-        lesson_dir = self.output_dir / LESSONS_DIR / lesson_id
+        profile = self._require_profile()
+        fingerprint = profile.fingerprint
+        result.profile_fingerprint = fingerprint
+        lesson_dir = self.output_dir / LESSONS_DIR / lesson_id / fingerprint
         manifest_path = lesson_dir / MANIFEST_FILE
         if manifest_path.exists():
             manifest = _read_manifest(manifest_path)
@@ -466,10 +602,9 @@ class BatchRunner:
                 raise OutputFileError(
                     f"Lesson {lesson_id} has an unreadable {MANIFEST_FILE}; inspect it manually."
                 )
+            _check_completed_lesson(manifest, lesson_dir, lesson_id, profile)
             result.status, result.reason = "skipped", "already completed"
             result.warnings = manifest.quality.warnings
-            if self.options.translate and manifest.translation is None:
-                result.reason = "already completed without translation"
             self.progress("  skipped: already completed")
             return
         lesson_dir.mkdir(parents=True, exist_ok=True)
@@ -515,6 +650,8 @@ class BatchRunner:
             transcript_id=transcript_id,
             created_at=_now(),
             processor_version=__version__,
+            profile=profile,
+            profile_fingerprint=fingerprint,
             audio=AudioRecord(
                 sha256=audio_sha256,
                 size_bytes=path.stat().st_size,
@@ -625,10 +762,15 @@ class BatchRunner:
             stage_result = None
         return outcome, stage_result, staged
 
+    def _require_profile(self) -> ProcessingProfile:
+        if self._profile is None:
+            raise RuntimeError("BatchRunner.run() must be used to process files.")
+        return self._profile
+
     def _recorded_model(self, stage: Stage, lesson_dir: Path) -> ModelRecord | None:
         """Model of a reused stage. The transcript records the Whisper model. A translation
-        published by an interrupted earlier run is attributed to the configured model, without
-        re-verification (integrity ``unknown``)."""
+        published by an interrupted earlier run used this profile's model (the directory is
+        keyed by the profile), but it is not re-verified (integrity ``unknown``)."""
         if stage == "translate":
             local = self.options.translation_model_path
             return ModelRecord(

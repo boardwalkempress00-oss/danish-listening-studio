@@ -138,7 +138,7 @@ Phases are sequential targets, not commitments to dates.
 | 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
 | 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | In progress: repository CI, Python CI and branch governance implemented; web and API tooling planned |
 | 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Planned |
-| 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Implemented (Milestone 1): transcription (Whisper Medium), local translation (OPUS-MT), guarded idempotent batch mode. Real-model translation smoke test pending the model download |
+| 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Implemented (Milestone 1): transcription (Whisper Medium), local translation (OPUS-MT), guarded idempotent batch mode. Real-model bilingual smoke test passed ([runbook, section 8](docs/runbooks/bilingual-batch.md#8-measured-behaviour-milestone-1-smoke-test-2026-12-03)) |
 | 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Planned |
 | 5. Web player | Synchronized playback, highlighting, sentence repeat, speed control | Planned |
 | 6. Offline PWA | Service worker, offline audio and transcript caching on iPhone | Planned |
@@ -168,11 +168,11 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
 | Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
 | Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. Web, API and deployment: not started |
-| Tests | Python processor: 889 tests, 100% line and branch coverage, run in CI ([testing strategy](docs/architecture/testing-strategy.md)). Web and API: none |
+| Tests | Python processor: 895 tests, 100% line and branch coverage, run in CI ([testing strategy](docs/architecture/testing-strategy.md)). Web and API: none |
 | Deployments | None |
 
 The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.
 
 ## Licence and audio content
 
-No licence has been chosen yet. The application is intended for personal use with audio the user has the right to use. See [SECURITY.md](SECURITY.md#audio-copyright-and-personal-use).
+No licence has been chosen yet. Third-party models and their required attribution: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The application is intended for personal use with audio the user has the right to use. See [SECURITY.md](SECURITY.md#audio-copyright-and-personal-use).

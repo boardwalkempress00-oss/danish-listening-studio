@@ -19,6 +19,7 @@ from audio_processor.batch import (
     discover_inputs,
     exclusive_lock,
     lesson_identity,
+    processing_profile,
     sha256_of,
     timeout_for,
     worker_command,
@@ -189,13 +190,15 @@ class Harness:
     def behave(self, **actions: str) -> None:
         self.script.write_text(json.dumps({k.replace("__", ":"): v for k, v in actions.items()}))
 
-    def runner(self, *, translate: bool = True, **policy: Any) -> BatchRunner:
+    def runner(
+        self, *, translate: bool = True, model: str | None = None, **policy: Any
+    ) -> BatchRunner:
         guard = ResourceGuard(
             policy=ResourcePolicy(sample_interval_seconds=0.02, grace_seconds=2, **policy),
             probe=self.probe,
         )
         return BatchRunner(
-            BatchOptions(output_dir=self.output, translate=translate),
+            BatchOptions(output_dir=self.output, translate=translate, model=model),
             guard=guard,
             command_factory=lambda job: [sys.executable, str(FAKE_WORKER), str(job)],
             duration_probe=lambda path: 60.0,
@@ -211,8 +214,10 @@ class Harness:
         assert path.parent == self.output / "reports"
         return report
 
-    def lesson(self, audio: Path) -> Path:
-        return self.output / "lessons" / lesson_identity(sha256_of(audio))[0]
+    def lesson(self, audio: Path, *, translate: bool = True) -> Path:
+        """The lesson's output directory for the profile of a run with ``translate``."""
+        profile = processing_profile(BatchOptions(output_dir=self.output, translate=translate))
+        return self.output / "lessons" / lesson_identity(sha256_of(audio))[0] / profile.fingerprint
 
 
 @pytest.fixture
@@ -260,7 +265,7 @@ def test_danish_only_lessons(batch_harness: Harness) -> None:
     report = batch_harness.run([audio], translate=False)
 
     assert report.files[0].status == "completed"
-    lesson = batch_harness.lesson(audio)
+    lesson = batch_harness.lesson(audio, translate=False)
     assert (lesson / "transcript.json").read_bytes() == (lesson / "transcript.da.json").read_bytes()
     manifest = LessonManifest.model_validate_json((lesson / "manifest.json").read_bytes())
     assert (manifest.translation, manifest.target_languages) == (None, ())
@@ -277,15 +282,21 @@ def test_completed_lessons_are_skipped_on_the_next_run(batch_harness: Harness) -
     assert {p.name: p.stat().st_mtime_ns for p in batch_harness.lesson(audio).iterdir()} == before
 
 
-def test_danish_only_lesson_is_reported_when_translation_is_requested(
+def test_translation_after_a_danish_only_run_uses_its_own_profile(
     batch_harness: Harness,
 ) -> None:
     audio = batch_harness.file("episode.wav")
     batch_harness.run([audio], translate=False)
+    danish_only = batch_harness.lesson(audio, translate=False)
 
     report = batch_harness.run([audio])
 
-    assert report.files[0].reason == "already completed without translation"
+    assert report.files[0].status == "completed"
+    assert [s.status for s in report.files[0].stages] == ["completed", "completed"]
+    assert batch_harness.lesson(audio) != danish_only
+    assert (danish_only / "manifest.json").exists()
+    final = loads((batch_harness.lesson(audio) / "transcript.json").read_bytes())
+    assert final.segments[0].translations["en"].text.startswith("EN(")
 
 
 def test_same_recording_under_two_names_is_processed_once(batch_harness: Harness) -> None:
@@ -448,14 +459,14 @@ def test_reused_translation_completes_an_interrupted_lesson(batch_harness: Harne
 
 def test_final_transcript_that_does_not_match_the_audio_fails(batch_harness: Harness) -> None:
     audio = batch_harness.file("episode.wav")
-    lesson = batch_harness.lesson(audio)
+    lesson = batch_harness.lesson(audio, translate=False)
     batch_harness.run([audio], translate=False)
     for name in ("manifest.json", "transcript.json"):
         (lesson / name).unlink()
     data = minimal_document()  # a valid transcript of something else
     (lesson / "transcript.json").write_text(json.dumps(data))
 
-    report = batch_harness.run([audio])
+    report = batch_harness.run([audio], translate=False)
 
     assert "does not match its audio" in (report.files[0].reason or "")
 
@@ -487,6 +498,8 @@ def test_unmonitored_system_is_refused(batch_harness: Harness) -> None:
 def test_stages_must_run_inside_a_batch(batch_harness: Harness) -> None:
     with pytest.raises(RuntimeError, match="must be used"):
         batch_harness.runner()._run_stage("transcribe", batch_harness.file("a.wav"), 1.0, None)
+    with pytest.raises(RuntimeError, match="must be used"):
+        batch_harness.runner()._require_profile()
 
 
 def test_quality_warnings_are_reported(batch_harness: Harness) -> None:
@@ -501,7 +514,7 @@ def test_quality_warnings_are_reported(batch_harness: Harness) -> None:
 def test_danish_only_lesson_resumes_after_an_interruption(batch_harness: Harness) -> None:
     audio = batch_harness.file("episode.wav")
     batch_harness.run([audio], translate=False)
-    (batch_harness.lesson(audio) / "manifest.json").unlink()
+    (batch_harness.lesson(audio, translate=False) / "manifest.json").unlink()
 
     report = batch_harness.run([audio], translate=False)
 
@@ -510,11 +523,13 @@ def test_danish_only_lesson_resumes_after_an_interruption(batch_harness: Harness
 
 
 @pytest.mark.security
-def test_danish_only_leftover_is_not_reported_as_translated(batch_harness: Harness) -> None:
+def test_untranslated_final_transcript_is_never_completed(batch_harness: Harness) -> None:
     audio = batch_harness.file("episode.wav")
-    batch_harness.run([audio], translate=False)
+    batch_harness.run([audio])
     lesson = batch_harness.lesson(audio)
     (lesson / "manifest.json").unlink()
+    (lesson / "transcript.json").unlink()
+    (lesson / "transcript.json").write_bytes((lesson / "transcript.da.json").read_bytes())
     before = (lesson / "transcript.json").read_bytes()
 
     report = batch_harness.run([audio])
@@ -523,3 +538,77 @@ def test_danish_only_leftover_is_not_reported_as_translated(batch_harness: Harne
     assert "no English translation" in (report.files[0].reason or "")
     assert (lesson / "transcript.json").read_bytes() == before
     assert not (lesson / "manifest.json").exists()
+
+
+def test_another_model_never_reuses_existing_outputs(batch_harness: Harness) -> None:
+    audio = batch_harness.file("episode.wav")
+    batch_harness.run([audio])
+
+    report = batch_harness.run([audio], model="small")
+
+    assert report.files[0].status == "completed"
+    assert [s.status for s in report.files[0].stages] == ["completed", "completed"]
+    lesson_root = batch_harness.lesson(audio).parent
+    assert len([p for p in lesson_root.iterdir() if p.is_dir()]) == 2
+    assert report.profile is not None
+    assert report.profile.transcription.model.startswith("mlx-community/whisper-small-mlx@")
+    assert report.files[0].profile_fingerprint == report.profile_fingerprint
+
+
+@pytest.mark.security
+def test_modified_completed_transcript_is_detected(batch_harness: Harness) -> None:
+    audio = batch_harness.file("episode.wav")
+    batch_harness.run([audio])
+    final = batch_harness.lesson(audio) / "transcript.json"
+    final.write_bytes(final.read_bytes().replace(b"EN(", b"XX("))
+
+    report = batch_harness.run([audio])
+
+    assert report.files[0].status == "failed"
+    assert "modified after completion" in (report.files[0].reason or "")
+
+
+@pytest.mark.parametrize("damage", ["profile", "missing"])
+def test_inconsistent_completed_lesson_is_reported(batch_harness: Harness, damage: str) -> None:
+    audio = batch_harness.file("episode.wav")
+    batch_harness.run([audio])
+    lesson = batch_harness.lesson(audio)
+    if damage == "profile":
+        manifest = json.loads((lesson / "manifest.json").read_text())
+        manifest["profile"]["pipeline_version"] = 0
+        (lesson / "manifest.json").write_text(json.dumps(manifest))
+    else:
+        (lesson / "transcript.json").unlink()
+
+    report = batch_harness.run([audio])
+
+    assert report.files[0].status == "failed"
+    assert "inspect it manually" in (report.files[0].reason or "")
+
+
+def test_copied_translations_are_flagged(batch_harness: Harness) -> None:
+    batch_harness.behave(translate="copy")
+
+    report = batch_harness.run([batch_harness.file("episode.wav")])
+
+    assert report.files[0].status == "completed"
+    assert "2 translation(s) identical to the Danish text (possibly untranslated)" in (
+        report.files[0].warnings
+    )
+
+
+def test_profile_fingerprint_follows_output_affecting_options(tmp_path: Path) -> None:
+    def fingerprint(**options: Any) -> str:
+        return processing_profile(BatchOptions(output_dir=tmp_path, **options)).fingerprint
+
+    default = fingerprint()
+    assert default == fingerprint(mlx_cache_limit_mib=4096, translation_device="cpu")
+    assert len(default) == 16
+    changed = {
+        fingerprint(translate=False),
+        fingerprint(model="small"),
+        fingerprint(model_path=tmp_path / "whisper"),
+        fingerprint(translation_model_path=tmp_path / "opus"),
+    }
+    assert default not in changed
+    assert len(changed) == 4

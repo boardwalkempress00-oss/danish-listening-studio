@@ -48,7 +48,7 @@ The output directory must exist, and it must be outside the repository or ignore
 
 ```text
 data/transcripts/
-├── lessons/<lesson_id>/
+├── lessons/<lesson_id>/<profile fingerprint>/
 │   ├── transcript.da.json   # Danish transcript (stage 1)
 │   ├── transcript.json      # bilingual transcript (contract v1, translations.en)
 │   └── manifest.json        # written last: audio hash, models, timing, quality, resources
@@ -56,7 +56,7 @@ data/transcripts/
 └── .staging/                # working files of a running batch, removed when it ends
 ```
 
-`lesson_id` is the first 32 hex digits of the audio's SHA-256, so the same recording always maps to the same lesson.
+`lesson_id` is the first 32 hex digits of the audio's SHA-256, so the same recording always maps to the same lesson. The profile fingerprint (16 hex digits) identifies the models and output-affecting settings. A run with another model, or with `--no-translate`, writes a separate variant and never reuses another profile's outputs. The report and each manifest record the full profile.
 
 ### Exit codes
 
@@ -70,7 +70,7 @@ data/transcripts/
 
 Run the same command again. Lessons with a manifest are skipped, and a stage output that exists and validates is reused. Duplicate recordings in one batch are processed once.
 
-Outputs are never overwritten. To reprocess with a different model, use a new output directory. Re-running in the same directory reuses the existing outputs, whatever model produced them.
+Outputs are never overwritten. Before a completed lesson is skipped, its transcript is checked against the SHA-256 in its manifest. A modified or incomplete lesson fails with a message to inspect it; it is not silently redone. A lesson is completed only when every speech segment has an English translation.
 
 A worker that crashes is retried once. A reported failure (for example a missing model) is not retried; fix the cause and run again.
 
@@ -93,6 +93,7 @@ The manifest and report flag the following. Review them before relying on a less
 - **Long gaps:** 10 s or more without a segment. These can be music or silence, or possibly omitted speech.
 - **Sparse segments:** 8 s or longer with fewer than 0.5 words per second. This can indicate omitted speech.
 - **Zero-duration words:** these cannot be highlighted individually during playback.
+- **Copied translations:** an English text equal to the Danish text may be untranslated.
 
 Warnings point to places worth checking. They do not prove an error, and they do not correct anything.
 
@@ -104,7 +105,21 @@ uv run --extra translate audio-processor translate lesson.da.json -o lesson.json
 
 The command adds `translations.en` to every speech segment. It refuses a transcript that already has English translations, and it never overwrites the output.
 
-## 8. Troubleshooting
+## 8. Measured behaviour (Milestone 1 smoke test, 2026-12-03)
+
+The real pinned models (Whisper Medium and OPUS-MT) ran on a 59.5 s Danish sample on an Apple M3 with 16 GiB. The sample was passed twice, under two names:
+
+| Check | Result |
+| --- | --- |
+| Model integrity | Both models verified before loading. OPUS-MT ran on MPS, offline |
+| Stage times | Transcription 12.1 s, translation 7.1 s; the whole batch took 34.8 s |
+| Resources | Peak memory pressure 2 (warning), with no stop. Swap growth 357 MB during transcription and 0 during translation |
+| Duplicate | The second name was skipped as the same audio |
+| Contract | All 12 speech segments translated. Danish text, timestamps, words and metadata were byte-identical to the Danish transcript |
+| Re-run | Both files skipped; every output byte-identical |
+| Quality | 8 of 12 segments accurate and fluent. Errors came from Whisper misspellings carried into the English, and from literal translation of proper nouns and specialist terms (for example Øresund as "ear sound") |
+
+## 9. Troubleshooting
 
 | Symptom | Cause and remedy |
 | --- | --- |

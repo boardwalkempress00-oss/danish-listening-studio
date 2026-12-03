@@ -2,7 +2,7 @@
 
 Local Python pipeline for Danish Listening Studio. It normalizes Danish audio with FFmpeg and, in later steps, will transcribe it with word-level timestamps, translate sentences to English and upload the results through the Workers API. See [ADR 0002](../../docs/architecture/adr/0002-local-ai-processing.md) and the [architecture overview](../../docs/architecture/overview.md).
 
-> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated and has been validated with one short real Danish recording. **No model is bundled**: it must be downloaded explicitly, and accuracy has not yet been measured against reference transcripts. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
+> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated. By default it uses Whisper Medium at a pinned, hash-verified revision with a 1024 MiB MLX cache limit, chosen from local benchmarks ([evaluation](../../docs/architecture/whisper-benchmark-evaluation.md), [ADR 0006](../../docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)). **No model is bundled**: it must be downloaded explicitly. Accuracy has been measured on 233 human-reviewed words only. There is no batch mode yet, and production memory and swap protection is a prerequisite for adding one. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
 
 | Item | Value |
 | --- | --- |
@@ -81,20 +81,26 @@ uv run --locked --extra mlx audio-processor transcribe episode.wav -o episode.js
 uv run --locked audio-processor validate "../../data/transcripts/episode 01.json"
 ```
 
+Output format (values vary by recording):
+
 ```text
 Transcribed episode 01.mp3 -> episode 01.json
   Schema version:   1.0.0
-  Transcript ID:    2deb9787-1339-568e-9343-dcc21a2f5778
-  Segments / words: 8 / 123
-  Audio duration:   59.536 s
-  Timestamps:       valid (1 boundary adjustment(s), 0 warning(s))
-  Model:            mlx-whisper, mlx-community/whisper-small-mlx @ 45f3915923c7
-  Processing time:  4.54 s
+  Transcript ID:    <uuid>
+  Segments / words: <segments> / <words>
+  Audio duration:   <seconds> s
+  Timestamps:       valid (<n> boundary adjustment(s), <n> warning(s))
+  Model:            mlx-whisper, mlx-community/whisper-medium-mlx @ 7fc08c4eac4c
+  Model integrity:  verified (medium)
+  MLX cache limit:  1024 MiB
+  Processing time:  <seconds> s
 Word probabilities are model confidence, not measured accuracy.
 ```
 
 - **`transcribe`:**
-  - Options: `--model owner/name`, `--model-revision REV`, `--model-path DIR` (exclusive with the other two), `--transcript-id UUID`, `--backend mlx-whisper`, `--quiet` and `--json`.
+  - Model options: `--model medium|small|owner/name`, `--model-revision REV`, `--model-path DIR` (exclusive with the other two). See [Model configuration](#model-configuration).
+  - Cache options: `--mlx-cache-limit-mib MIB` (default 1024) or `--no-mlx-cache-limit` (not both).
+  - Other options: `--transcript-id UUID`, `--backend mlx-whisper`, `--quiet` and `--json`.
   - Output: the output file is published atomically and never overwritten.
   - `--json`: stdout carries exactly one JSON summary; progress and errors go to stderr.
 - **`validate`:** checks a transcript with the Python contract implementation, including timestamp relationships. The contract tests keep that implementation consistent with the canonical JSON Schema.
@@ -250,33 +256,65 @@ The extra pins `mlx-whisper>=0.4.3,<0.5`, plus `huggingface-hub` and `numpy`, al
 
 ### Model configuration
 
-| Setting | Default |
-| --- | --- |
-| Model | [`mlx-community/whisper-small-mlx`](https://huggingface.co/mlx-community/whisper-small-mlx): multilingual Whisper Small (`n_vocab` 51865), float16 |
-| Revision | `45f3915923c7a79a5a5b5a7d909d39aeb0e5630e` (pinned commit) |
-| Files used | `config.json` (266 bytes) and `weights.npz` (481,307,592 bytes, about 459 MiB) |
+Production models are defined once, with their pinned revisions and SHA-256 checksums, in the shared registry `src/audio_processor/model_registry.py`, which the benchmark harness also uses.
 
-Model selection uses two explicit, mutually exclusive modes (CLI options in brackets):
+| Alias | Role | Repository and pinned revision | Files used |
+| --- | --- | --- | --- |
+| `medium` | **Default** | [`mlx-community/whisper-medium-mlx`](https://huggingface.co/mlx-community/whisper-medium-mlx) @ `7fc08c4eac4c316526498f147dfdee6f6303f975` | `config.json` (268 bytes), `weights.npz` (1,524,924,912 bytes, about 1.42 GiB) |
+| `small` | Fallback, only when selected explicitly | [`mlx-community/whisper-small-mlx`](https://huggingface.co/mlx-community/whisper-small-mlx) @ `45f3915923c7a79a5a5b5a7d909d39aeb0e5630e` | `config.json` (266 bytes), `weights.npz` (481,307,592 bytes, about 459 MiB) |
 
-- **Repository mode:** `MlxWhisperBackend(model="owner/name", revision=...)` (`--model`, `--model-revision`).
-  - The ID is resolved only from the local Hugging Face cache; a local directory with the same name is never used instead.
-  - `revision` defaults to the pinned commit for the default model, and to the cached `main` for other repositories. For `main`, the resolved commit is recorded in the transcript.
-- **Local mode:** `MlxWhisperBackend(model_path=Path(...))` (`--model-path`). The directory must contain `config.json` and `weights.safetensors` or `weights.npz`. Combining it with `model` or `revision` is rejected (`BackendConfigurationError`, CLI exit code 2), never ignored.
+Both are multilingual Whisper models (`n_vocab` 51865) in float16. The registry's `large-v3-turbo` and `large-v3` aliases are reserved for benchmarking and are rejected by `transcribe`.
+
+| Selection (CLI) | Model used | Integrity |
+| --- | --- | --- |
+| no model options | `medium` at its pinned revision | `verified` |
+| `--model medium` or `--model small` | that model at its pinned revision | `verified` |
+| `--model <registered repository>` | its pinned revision | `verified` |
+| `--model <registered repository> --model-revision <pinned commit>` | the pinned revision | `verified` |
+| `--model <registered repository> --model-revision R` (other `R`) | revision `R` | `unverified` |
+| `--model-revision R` alone | the default model (`medium`) at `R` | `verified` if `R` is its pinned commit, otherwise `unverified` |
+| `--model owner/name [--model-revision R]` | a custom repository at `R`, or its cached `main` | `unverified` |
+| `--model-path DIR` | the local directory | `unverified` |
+
+- **Integrity verification:** a registered model at its pinned revision is verified by SHA-256 (contents of `config.json` and the weights file, plus sizes and the Whisper configuration) **before it is loaded**. A missing file, an unexpected second weights file, or a size or checksum mismatch fails closed with `ModelNotAvailableError` or `ModelIntegrityError`. Verification reads the whole weights file (about 0.6 s for Medium when it is in the operating system's file cache).
+- **Custom models** have no trusted checksums. They remain supported and are reported as `unverified` in the JSON summary, the human-readable summary and a stderr warning (suppressed by `--quiet`).
+- **Repository mode** (`--model owner/name`, `--model-revision`): resolved only from the local Hugging Face cache; a local directory with the same name is never used instead. For a cached `main`, the resolved commit is recorded in the transcript.
+- **Local mode** (`--model-path`): the directory must contain `config.json` and `weights.safetensors` or `weights.npz`. Combining it with `--model` or `--model-revision` is rejected (exit code 2), never ignored.
+- **Rejected combinations (exit code 2):** an unknown or benchmark-only alias; an alias together with `--model-revision`; `--model-revision` alone with the pinned revision of another registered model (for example Small's commit; use `--model small`).
 - **English-only models** (`.en`, `n_vocab` 51864) are rejected because Danish needs a multilingual model.
-- **No fallback:** if the requested model is unavailable, `ModelNotAvailableError` is raised; another model is never used instead.
+- **No fallback:** if the requested model is unavailable or fails verification, the run fails. Small is **never** used automatically when Medium fails.
+- **Python API:** `MlxWhisperBackend(model=..., revision=..., model_path=..., mlx_cache_limit_mib=...)` follows the same rules; `backend.provenance` reports the alias, integrity status and cache configuration without local paths.
+
+**Compatibility with earlier versions:**
+
+- The default changed from Small to Medium. Download Medium (below), or pass `--model small` to keep using Small.
+- A registered repository given without a revision (for example `--model mlx-community/whisper-medium-mlx`) now uses its pinned revision instead of the cached `main`. Pass `--model-revision main` for the previous behaviour; the run is then reported as `unverified`.
+- `--model-revision R` alone still applies to the default model, which is now Medium.
+
+### MLX cache limit
+
+During inference the MLX buffer-cache limit is set to **1024 MiB** by default. Benchmarks on a 16 GiB M3 showed that this keeps retained cache near 1 GiB on 57-minute audio without swap growth. For Small on 6.6-minute audio it added 0.7% (warm) to 5.2% (cold) to the run time ([evaluation, section 10](../../docs/architecture/whisper-benchmark-evaluation.md#10-bounded-cache-experiments)). The limit bounds only the retained cache, **not** total process memory: peak MLX memory still grows with audio length.
+
+- `--mlx-cache-limit-mib MIB` sets another limit (1 to 65536). `--no-mlx-cache-limit` leaves the existing MLX setting unchanged. That is MLX's own default (about the device memory limit) unless other code in the process changed it, so it does **not** guarantee an unlimited cache. The two options cannot be combined (exit code 2).
+- The limit is applied immediately before inference, and the previous limit is restored afterwards: after success, after errors and after Ctrl-C.
+- **Process-global setting:** MLX has one cache limit per process. Production transcriptions in one process are serialized by a lock, so concurrent calls cannot change each other's limit. Unrelated MLX code running in the same process at the same time is not coordinated: it can see the configured limit, or change it, while a transcription runs.
 
 ### Model download and cache management
 
-Models are **never downloaded automatically**. The backend resolves models with `local_files_only=True` and passes MLX Whisper a local directory, because given a repository ID MLX Whisper would otherwise download it itself. Download the default model once, explicitly:
+Models are **never downloaded automatically**. The backend resolves models with `local_files_only=True` and passes MLX Whisper a local directory, because given a repository ID MLX Whisper would otherwise download it itself. Download the default model once, explicitly, and the fallback if you want it:
 
 ```bash
 uv sync --locked --extra mlx
+# Default: Medium (about 1.42 GiB)
+uv run --extra mlx hf download mlx-community/whisper-medium-mlx \
+  --revision 7fc08c4eac4c316526498f147dfdee6f6303f975 config.json weights.npz
+# Optional fallback: Small (about 460 MiB)
 uv run --extra mlx hf download mlx-community/whisper-small-mlx \
   --revision 45f3915923c7a79a5a5b5a7d909d39aeb0e5630e config.json weights.npz
 ```
 
-- **Cache location:** the Hugging Face cache, `~/.cache/huggingface/hub` by default. Override it with `HF_HOME` or `HF_HUB_CACHE`. The model needs about 460 MiB.
-- **Inspect and remove cached models:** `uv run --extra mlx hf cache ls` and `uv run --extra mlx hf cache rm <repo>`, or delete the `models--mlx-community--whisper-small-mlx` directory.
+- **Cache location:** the Hugging Face cache, `~/.cache/huggingface/hub` by default. Override it with `HF_HOME` or `HF_HUB_CACHE`.
+- **Inspect and remove cached models:** `uv run --extra mlx hf cache ls` and `uv run --extra mlx hf cache rm <repo>`, or delete the `models--mlx-community--whisper-<name>-mlx` directory.
 - **No code is run from the model:** only `config.json` and the weights file are read. No repository code is executed and there is no `trust_remote_code`.
 
 ### Offline processing
@@ -292,19 +330,37 @@ After the one-time model download, transcription works fully offline. Setting `H
 | `ModelNotAvailableError: ... not available in the local Hugging Face cache` | The model was never downloaded, or a different revision is cached | Run the download command printed in the message |
 | `ModelNotAvailableError: ... has no config.json / weights file / invalid config.json` | Incomplete or corrupted model directory | Delete the cached model and download it again |
 | `ModelNotAvailableError: ... is English-only` | A `.en` model was configured | Use a multilingual model |
+| `ModelIntegrityError: ... has SHA-256 ..., expected ... Refusing to load it` / `has N bytes, expected M` / `has an unexpected weights.safetensors` | A registered model's cached files are corrupted, replaced or incomplete | Delete the cached model and download the pinned files again (command above). Nothing was loaded and no other model was used |
+| `UntrustedModelError` (CLI: `Invalid value for --model`) | Unknown alias, or a benchmark-only alias (`large-v3`, `large-v3-turbo`) | Use `medium` or `small`, or a repository ID (reported as unverified) |
+| `BackendUnavailableError: Could not apply the MLX cache limit` / `does not provide set_cache_limit` | The installed MLX is broken or does not match `uv.lock` | `uv sync --locked --extra mlx`; `--no-mlx-cache-limit` skips the setting |
 | `InferenceError` | MLX Whisper failed, for example due to insufficient memory | Close other memory-heavy apps; retry; report if it persists |
 | `TranscriptionOutputError` | The backend returned an unexpected structure or language, or a non-finite or negative timestamp (the message names the field) | Check the installed `mlx-whisper` version matches `uv.lock`; report the named field |
 | `TimestampValidationError` (from `playback_segments()`) | Timestamps violate playback invariants that normalization may not fix | Inspect `result.timestamps.normalized_report.errors` and `result.timestamps.actions`; the raw output stays in `result.segments` |
 
 ### Known limitations
 
-- **Limited real validation:** real inference has been run on one 59.5 s read-speech sample only (see [Transcription engine](../../docs/architecture/transcription-engine.md#6-measured-performance)). Accuracy has not been measured against reference transcripts. Automated tests use mocked backends and never load model weights.
+- **Limited real validation:** real inference has been benchmarked on one Mac with three recordings (59.5 s to 56.8 min), and accuracy rests on 233 human-reviewed words ([Whisper benchmark evaluation](../../docs/architecture/whisper-benchmark-evaluation.md)). Automated tests use mocked backends and never load model weights.
+- **Open transcript-quality risks:** a suspected, unverified omission of about 25 s by Medium in the 56.8-minute recording; about 3.6% zero-duration words in long audio; and outputs that can differ between processes ([evaluation, section 17](../../docs/architecture/whisper-benchmark-evaluation.md#17-prioritized-technical-debt)).
 - **Window-level metrics:** `avg_logprob`, `no_speech_probability` and `compression_ratio` are per 30-second decoding window and repeat across segments; they are not per-sentence confidence. Word `probability` is model confidence, not accuracy.
 - **Whole-file processing:** the entire preprocessed file is loaded into memory as float32 samples (about 230 MB per hour of audio, plus short-lived conversion copies and the model itself), and nothing is streamed or chunked.
 - **Machine-generated timing:** word timestamps come from Whisper's alignment and can be imprecise; `probability` values are model confidences, not accuracy guarantees.
 - **Timestamp tolerances:** the defaults are initial values based on one real sample. Validation checks timing structure, not whether a word was actually spoken at that time.
 - **Fixed options:** decoding settings such as temperature fallback and beam size use MLX Whisper's defaults and are not configurable yet.
+- **Process-global MLX cache limit:** see [MLX cache limit](#mlx-cache-limit). Unrelated MLX code in the same process is not coordinated with transcription.
+- **Verification on every run:** registered models are hashed each time a backend is prepared. There is no cached verification result yet.
+- **No memory or swap guard:** transcription does not monitor memory pressure or swap. In the production smoke test, a Medium run on 59.5 s of audio coincided with 1,386 MiB of system swap growth (cause unverified). Resource protection is a mandatory prerequisite for batch ingestion ([evaluation, section 13](../../docs/architecture/whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)).
 - **Large dependency set:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which makes the extra large.
+
+### Benchmarking
+
+`python -m audio_processor.benchmark` compares pinned, hash-verified MLX Whisper models on one audio file: timing, real-time factor, memory, timestamp validity, output consistency, and WER/CER against an optional human-verified reference. It runs offline and sequentially, never downloads models, enforces disk, memory-pressure and timeout limits, and writes private JSON reports to the git-ignored `data/benchmarks/`. It does not change production transcription. See the [Whisper benchmark runbook](../../docs/runbooks/whisper-benchmark.md) for usage and the [Whisper benchmark evaluation](../../docs/architecture/whisper-benchmark-evaluation.md) for the results.
+
+```bash
+uv sync --locked --extra mlx
+uv run python -m audio_processor.benchmark verify --model small
+uv run python -m audio_processor.benchmark run --audio ../../data/audio/sample.m4a \
+  --model small --output-dir ../../data/benchmarks
+```
 
 ## Troubleshooting
 
@@ -410,10 +466,26 @@ tools/audio-processor/
 │   ├── public_transcript.py # public transcript contract: export, dumps, loads
 │   ├── pipeline.py        # transcribe_to_file(): end-to-end pipeline
 │   ├── safe_output.py     # atomic, non-overwriting output publication
-│   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon)
+│   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon), MLX cache limit
+│   ├── model_registry.py  # trusted model pins, SHA-256 checksums, production aliases, verification
+│   ├── benchmark/         # Whisper benchmark harness (python -m audio_processor.benchmark)
+│   │   ├── cli.py         # run, models, verify commands
+│   │   ├── runner.py      # preflight, sequential supervision, termination, reports
+│   │   ├── worker.py      # child process: integrity gate, offline guard, timed runs
+│   │   ├── integrity.py   # re-exports the shared model registry
+│   │   ├── system.py      # macOS memory pressure, swap, disk, environment
+│   │   ├── text_metrics.py # Danish normalization, WER and CER
+│   │   ├── metrics.py     # measured / estimated / unavailable metric values
+│   │   ├── provenance.py  # Git commit, clean/dirty source and source fingerprint
+│   │   └── report.py      # JSON report schema
 │   └── py.typed           # PEP 561 typing marker
 └── tests/
     ├── conftest.py                       # synthetic audio fixtures, mocked FFprobe output
+    ├── benchmark_support.py              # synthetic model snapshots, fake backends and probes
+    ├── mlx_support.py                    # fake MLX Whisper and mlx.core, synthetic model registry
+    ├── test_benchmark_*.py               # benchmark harness (7 files)
+    ├── test_model_registry.py            # pins, production aliases, single source of checksums
+    ├── test_model_selection.py           # model resolution, verification, cache limit, lock
     ├── test_cli.py
     ├── test_cli_commands.py
     ├── test_cli_transcribe.py            # transcribe command (mocked backend)

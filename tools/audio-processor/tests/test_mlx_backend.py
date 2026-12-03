@@ -5,19 +5,15 @@ run on any platform without the optional dependencies, without model weights and
 performing AI inference. Transcription results here are mocked.
 """
 
-import array
-import json
 import subprocess
 import sys
-import wave
 from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
 
-from audio_processor import mlx_backend
+from audio_processor import mlx_backend, model_registry
 from audio_processor.errors import (
     BackendConfigurationError,
     BackendUnavailableError,
@@ -32,128 +28,22 @@ from audio_processor.mlx_backend import (
     MlxWhisperBackend,
     download_command,
 )
+from audio_processor.model_registry import TrustedModel
 from audio_processor.transcription import TranscriptionOptions
+from tests.mlx_support import (
+    MLX_RESULT,
+    FakeHub,
+    FakeMlxWhisper,
+    RegistryHub,
+    SyntheticRegistry,
+    fake_numpy,
+    make_model_dir,
+    write_wav,
+)
 
-MLX_RESULT: dict[str, Any] = {
-    "text": " Hej verden.",
-    "language": "da",
-    "segments": [
-        {
-            "id": 0,
-            "seek": 0,
-            "start": 0.0,
-            "end": 1.2,
-            "text": " Hej verden.",
-            "tokens": [1, 2, 3],
-            "temperature": 0.0,
-            "avg_logprob": -0.25,
-            "compression_ratio": 0.9,
-            "no_speech_prob": 0.02,
-            "words": [
-                {"word": " Hej", "start": 0.0, "end": 0.42, "probability": 0.97},
-                {"word": " verden.", "start": 0.42, "end": 1.2, "probability": 0.88},
-            ],
-        }
-    ],
-}
-
-
-# --- Fakes ----------------------------------------------------------------------------------
-
-
-class FakeArray:
-    def __init__(self, values: list[float]) -> None:
-        self.values = values
-
-    def astype(self, dtype: object) -> "FakeArray":
-        return FakeArray([float(v) for v in self.values])
-
-    def __truediv__(self, divisor: float) -> "FakeArray":
-        return FakeArray([v / divisor for v in self.values])
-
-
-def fake_numpy() -> ModuleType:
-    module = ModuleType("numpy")
-
-    def frombuffer(buffer: bytes, dtype: str) -> FakeArray:
-        assert dtype == "<i2"
-        samples = array.array("h")
-        samples.frombytes(buffer)
-        if sys.byteorder == "big":  # pragma: no cover - test hosts are little-endian
-            samples.byteswap()
-        return FakeArray([float(v) for v in samples])
-
-    module.frombuffer = frombuffer  # type: ignore[attr-defined]
-    module.float32 = "float32"  # type: ignore[attr-defined]
-    return module
-
-
-class FakeMlxWhisper(ModuleType):
-    def __init__(self, result: Any = None, error: BaseException | None = None) -> None:
-        super().__init__("mlx_whisper")
-        self.result = MLX_RESULT if result is None else result
-        self.error = error
-        self.calls: list[tuple[Any, dict[str, Any]]] = []
-
-    def transcribe(self, audio: Any, **kwargs: Any) -> Any:
-        self.calls.append((audio, kwargs))
-        if self.error is not None:
-            raise self.error
-        return self.result
-
-
-class FakeHub(ModuleType):
-    def __init__(self, snapshot: Path | None) -> None:
-        super().__init__("huggingface_hub")
-        self.snapshot = snapshot
-        self.calls: list[dict[str, Any]] = []
-
-    def snapshot_download(self, **kwargs: Any) -> str:
-        self.calls.append(kwargs)
-        if self.snapshot is None:
-            raise FileNotFoundError("not in local cache")
-        return str(self.snapshot)
-
-
-# --- Fixtures -------------------------------------------------------------------------------
-
-
-@pytest.fixture
-def apple_silicon(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("platform.system", lambda: "Darwin")
-    monkeypatch.setattr("platform.machine", lambda: "arm64")
-
-
-@pytest.fixture
-def fake_mlx(monkeypatch: pytest.MonkeyPatch, apple_silicon: None) -> FakeMlxWhisper:
-    module = FakeMlxWhisper()
-    monkeypatch.setitem(sys.modules, "mlx_whisper", module)
-    monkeypatch.setitem(sys.modules, "numpy", fake_numpy())
-    return module
-
-
-def make_model_dir(
-    parent: Path,
-    name: str = "whisper-small-mlx",
-    *,
-    n_vocab: int = 51865,
-    weights: str = "weights.npz",
-) -> Path:
-    model_dir = parent / name
-    model_dir.mkdir(parents=True)
-    (model_dir / "config.json").write_text(json.dumps({"n_vocab": n_vocab, "n_mels": 80}))
-    (model_dir / weights).write_bytes(b"not real weights")
-    return model_dir
-
-
-def write_wav(path: Path, *, channels: int = 1, rate: int = 16000, samples: int = 1600) -> Path:
-    with wave.open(str(path), "wb") as wav:
-        wav.setnchannels(channels)
-        wav.setsampwidth(2)
-        wav.setframerate(rate)
-        wav.writeframes(b"\x00\x40" * samples * channels)  # 0x4000 = 16384 -> 0.5
-    return path
-
+MIB = 1024 * 1024
+#: MLX's own default on a 16 GiB Apple Silicon machine (about 15.2 GiB), as the fake's start.
+INITIAL_MLX_CACHE_LIMIT = 15_565 * MIB
 
 # --- Platform and optional dependencies -----------------------------------------------------
 
@@ -221,17 +111,14 @@ def test_local_model_directory_is_used_and_not_exposed(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("fake_mlx")
 @pytest.mark.security
 def test_cached_repository_is_resolved_offline_with_pinned_revision(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    registry: SyntheticRegistry, registry_hub: RegistryHub
 ) -> None:
-    hub = FakeHub(make_model_dir(tmp_path))
-    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
-
     MlxWhisperBackend().prepare()
 
-    assert hub.calls == [
+    assert registry_hub.calls == [
         {
-            "repo_id": DEFAULT_MODEL_REPO,
-            "revision": DEFAULT_MODEL_REVISION,
+            "repo_id": registry.medium.repo,
+            "revision": registry.medium.revision,
             "local_files_only": True,
             "allow_patterns": ["config.json", "weights.safetensors", "weights.npz"],
         }
@@ -320,8 +207,18 @@ def test_invalid_repository_identifier_is_rejected_at_configuration(model: str) 
 
 def test_download_command_for_pinned_default_lists_exact_files() -> None:
     assert download_command(DEFAULT_MODEL_REPO, DEFAULT_MODEL_REVISION) == (
-        "uv run --extra mlx hf download mlx-community/whisper-small-mlx "
+        "uv run --extra mlx hf download mlx-community/whisper-medium-mlx "
         f"--revision {DEFAULT_MODEL_REVISION} config.json weights.npz"
+    )
+
+
+@pytest.mark.parametrize("model", model_registry.TRUSTED_MODELS, ids=lambda m: m.alias)
+def test_download_command_for_every_registered_pin_lists_exact_files(
+    model: TrustedModel,
+) -> None:
+    assert download_command(model.repo, model.revision) == (
+        f"uv run --extra mlx hf download {model.repo} --revision {model.revision} "
+        f"config.json {model.weights.name}"
     )
 
 
@@ -464,6 +361,7 @@ def test_base_package_does_not_require_optional_dependencies() -> None:
         "    sys.modules[name] = None\n"
         "import audio_processor, audio_processor.cli, audio_processor.preprocessing\n"
         "import audio_processor.transcription, audio_processor.mlx_backend\n"
+        "import audio_processor.model_registry, audio_processor.benchmark.integrity\n"
         "import audio_processor.timestamps, audio_processor.transcript\n"
         "loaded = [m for m in ('mlx', 'mlx_whisper', 'huggingface_hub', 'numpy', 'torch')\n"
         "          if sys.modules.get(m) is not None]\n"
@@ -515,24 +413,27 @@ def test_incomplete_preparation_is_reported(
 @pytest.mark.usefixtures("fake_mlx")
 @pytest.mark.security
 def test_local_directory_named_like_default_repository_cannot_override_pinned_model(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    registry: SyntheticRegistry,
+    registry_hub: RegistryHub,
 ) -> None:
-    """Regression for M1: ./mlx-community/whisper-small-mlx must not shadow the cache."""
+    """Regression for M1: ./<owner>/<default model> must not shadow the cache."""
+    default = registry.medium
+    owner, name = default.repo.split("/")
     working_dir = tmp_path / "cwd"
-    shadow = make_model_dir(working_dir / "mlx-community", "whisper-small-mlx")
-    pinned = make_model_dir(tmp_path / "hf-cache" / "snapshots", DEFAULT_MODEL_REVISION)
-    hub = FakeHub(pinned)
-    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    shadow = make_model_dir(working_dir / owner, name)
     monkeypatch.chdir(working_dir)
-    assert Path(DEFAULT_MODEL_REPO).resolve() == shadow.resolve()  # the shadow really exists
+    assert Path(default.repo).resolve() == shadow.resolve()  # the shadow really exists
 
     backend = MlxWhisperBackend()
     backend.prepare()
 
-    assert backend._model_dir == pinned
-    assert backend.model_id == f"{DEFAULT_MODEL_REPO}@{DEFAULT_MODEL_REVISION}"
-    assert hub.calls[0]["revision"] == DEFAULT_MODEL_REVISION
-    assert hub.calls[0]["local_files_only"] is True
+    assert backend._model_dir == registry.snapshot(default)
+    assert backend.model_id == default.model_id
+    assert backend.provenance.integrity == "verified"
+    assert registry_hub.calls[0]["revision"] == default.revision
+    assert registry_hub.calls[0]["local_files_only"] is True
 
 
 @pytest.mark.usefixtures("fake_mlx")
@@ -555,7 +456,7 @@ def test_existing_directory_given_as_repository_is_still_a_repository(
 )
 @pytest.mark.security
 def test_local_model_path_rejects_repository_options(
-    tmp_path: Path, arguments: dict[str, str]
+    tmp_path: Path, arguments: dict[str, Any]
 ) -> None:
     """Regression for L5: a revision (or repository) is never silently ignored."""
     with pytest.raises(BackendConfigurationError, match="cannot be combined") as exc_info:

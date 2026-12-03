@@ -222,10 +222,11 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| Whisper accuracy on Danish varies with audio quality, accents and overlapping speech | Incorrect transcript or word timings | Choose model size by measured quality; store confidence; allow reprocessing |
+| Whisper accuracy on Danish varies with audio quality, accents and overlapping speech | Incorrect transcript or word timings | Model chosen by measured quality (Whisper Medium, [ADR 0006](adr/0006-whisper-model-selection-bounded-mlx-cache.md)); store confidence; allow reprocessing |
 | Word timestamp drift | Highlighting slightly out of sync | Sentence-level fallback; tolerance in sync logic |
 | Local translation quality | Awkward or wrong English | Sentence-level context; record model identifier; reprocess when better models are approved |
 | Local hardware limits | Slow batches on CPU-only machines | Configurable model size; resumable, idempotent batches |
+| Memory exhaustion on the processing Mac | Swap growth and memory pressure during long transcriptions; the 1024 MiB MLX cache limit does not cap total memory | Production resource protection (preflight, pressure and swap monitoring, safe interruption) is a mandatory prerequisite for batch ingestion ([benchmark evaluation](whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)) |
 | iOS PWA storage eviction and quotas | Offline lessons disappear | Persistent storage request; visible download state; easy re-download |
 | iOS media range handling in service workers | Offline playback or seeking fails | Early prototype on a real device; dedicated Playwright and manual tests |
 | Access session expiry while offline | Sync fails or redirects | Detect auth redirects; queue updates; re-auth flow |
@@ -241,11 +242,13 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [ADR 0003 — Monorepo](adr/0003-monorepo.md)
 - [ADR 0004 — Environment isolation](adr/0004-environment-isolation.md)
 - [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](adr/0005-ci-quality-gate.md)
+- [ADR 0006 — Whisper model selection and bounded MLX cache](adr/0006-whisper-model-selection-bounded-mlx-cache.md)
 
 ## Related documentation
 
 - [CI architecture and repository governance](ci-governance.md): the implemented CI pipeline (five parallel validation jobs, including Python Quality for `tools/audio-processor`, and the required CI Quality Gate), branch ruleset, security controls, validated failure scenarios, performance and technical debt register.
 - [Transcription engine](transcription-engine.md): the implemented local transcription engine, model handling, first real-inference measurements and review findings.
+- [Whisper benchmark evaluation](whisper-benchmark-evaluation.md): model comparison, accuracy against human-reviewed references, long-audio and memory results, the production smoke test, and prioritized technical debt.
 - [Transcript data contract](transcript-data-contract.md): the versioned public transcript JSON format shared by the processor, API and frontend.
 - [Audio processor CLI runbook](../runbooks/audio-processor-cli.md): installing, running and troubleshooting `audio-processor transcribe` and `validate`.
 - [Testing strategy](testing-strategy.md): test inventory, markers, isolation guarantees, mutation testing and the CI quality gates for the Python processor.

@@ -109,7 +109,7 @@ addopts = ["-ra", "--strict-markers", "--strict-config", "--import-mode=importli
 xfail_strict = true
 markers = [
     "ffmpeg: needs the real FFmpeg/FFprobe executables (integration). Applied automatically to tests using the synthetic-audio fixtures. Skipped when FFmpeg is missing, unless AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 makes that a session error.",
-    "subprocess: starts a separate Python interpreter (integration).",
+    "subprocess: starts a separate process: a Python interpreter or Git (integration).",
     "mlx: needs the optional MLX extra on Apple Silicon (platform-specific). Skipped when unavailable, unless AUDIO_PROCESSOR_REQUIRE_MLX=1.",
     "contract: checks the canonical JSON Schema against the Python contract implementation.",
     "cli: exercises the command-line interface.",

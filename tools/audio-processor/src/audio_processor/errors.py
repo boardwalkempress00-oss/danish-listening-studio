@@ -103,3 +103,11 @@ class BackendConfigurationError(TranscriptionError):
     def __init__(self, message: str, *, parameter: str | None = None) -> None:
         super().__init__(message)
         self.parameter = parameter
+
+
+class ModelIntegrityError(TranscriptionError):
+    """Model files do not match the trusted hashes or metadata of the pinned revision."""
+
+
+class UntrustedModelError(BackendConfigurationError):
+    """The requested model is not registered, or its alias is not allowed in this context."""

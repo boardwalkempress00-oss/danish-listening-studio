@@ -2,7 +2,7 @@
 
 This document describes the local speech recognition engine in `tools/audio-processor`: its architecture, model handling, the results of the first real inference (Step 3.3B) and the review findings (Step 3.3C).
 
-> **Status:** implemented and validated on one short real recording. Accuracy, long-audio behaviour and memory scaling have **not** been benchmarked. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)), and so is the public transcript format ([Transcript data contract](transcript-data-contract.md), Step 3.5A). The production CLI is implemented (Step 3.6A, [CLI runbook](../runbooks/audio-processor-cli.md)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
+> **Status:** implemented. Sections 5–6 describe the first real inference with Whisper Small (Step 3.3B). Since then, four models have been benchmarked on three recordings, and production uses **Whisper Medium**, pinned and verified before loading, with a **1024 MiB MLX cache limit** (Step 3.9.6E.2; [Whisper benchmark evaluation](whisper-benchmark-evaluation.md), [ADR 0006](adr/0006-whisper-model-selection-bounded-mlx-cache.md)). Production memory and swap protection is not implemented yet and is a prerequisite for batch ingestion. Timestamp validation and normalization are implemented (Step 3.4A, [section 8](#8-timestamp-validation-and-normalization)), and so is the public transcript format ([Transcript data contract](transcript-data-contract.md), Step 3.5A). The production CLI is implemented (Step 3.6A, [CLI runbook](../runbooks/audio-processor-cli.md)), and so is a local benchmark harness for comparing models (Step 3.9.2, [Whisper benchmark runbook](../runbooks/whisper-benchmark.md)). Related decisions: [ADR 0002 — Local AI processing](adr/0002-local-ai-processing.md). Usage details: [audio-processor README](../../tools/audio-processor/README.md#transcription).
 
 ## Evidence labels
 
@@ -60,16 +60,17 @@ The `mlx` extra contains `mlx-whisper>=0.4.3,<0.5`, `huggingface-hub` and `numpy
 
 ## 3. Model revision and integrity
 
-| Property | Value |
-| --- | --- |
-| Repository | `mlx-community/whisper-small-mlx` (multilingual Whisper Small, float16) |
-| Pinned revision | `45f3915923c7a79a5a5b5a7d909d39aeb0e5630e` |
-| `config.json` | 266 bytes; git blob `df4c65c442a30e50034ee63422b31bde60c3d407`; `n_vocab` 51865 (multilingual) |
-| `weights.npz` | 481,307,592 bytes; SHA-256 `55b6674c9b339702d486e2b1573839a66f8ec8f821ed2886993ef717a86b09f5` |
+Production models are defined once, with their revisions, sizes and SHA-256 checksums, in the shared registry `audio_processor/model_registry.py`, which the benchmark harness also uses.
 
-- **Pinning:** the default model always resolves to the pinned commit. A changed upload to the repository is never used silently (**verified**: the resolved snapshot directory equals the pinned revision).
-- **Download check (verified):** after the Step 3.3B download, both files matched the hashes published by Hugging Face for that revision.
-- **Not re-verified at runtime:** the backend checks that `config.json` and a weights file exist and that the model is multilingual, but does **not** re-hash the weights on each load. Integrity at load time relies on the local cache not being modified. See finding M3.
+| Alias | Role | Repository (multilingual, float16) | Pinned revision | Weights |
+| --- | --- | --- | --- | --- |
+| `medium` | Default (since Step 3.9.6E.2) | `mlx-community/whisper-medium-mlx` | `7fc08c4eac4c316526498f147dfdee6f6303f975` | `weights.npz`, 1,524,924,912 bytes |
+| `small` | Explicit fallback (`--model small`); the default until Step 3.9.6E.2 | `mlx-community/whisper-small-mlx` | `45f3915923c7a79a5a5b5a7d909d39aeb0e5630e` | `weights.npz`, 481,307,592 bytes |
+
+- **Pinning:** a registered model, by alias or by repository ID without a revision, always resolves to its pinned commit. A changed upload to the repository is never used silently (**verified** by tests).
+- **Download check (verified):** after the Step 3.3B download, Small's files matched the hashes published by Hugging Face for that revision. The registry's hashes were recorded from the pinned commits on 2026-12-02.
+- **Verified before loading (since Step 3.9.6E.2, resolves M3 for registered models):** the backend hashes the contents of `config.json` and the weights, compares sizes and SHA-256 with the registry, rejects an unexpected second weights file and checks the Whisper configuration. Any mismatch fails closed with `ModelIntegrityError` (**verified** by tests; about 0.6 s for Medium with a warm file cache, **measured**). Custom repositories, revisions and local paths are loaded without checksums and reported as `unverified`. Hashing and loading are separate reads, so a file changed between them is not detected. Details: [audio-processor README](../../tools/audio-processor/README.md#model-configuration).
+- **No automatic fallback:** if Medium is missing or fails verification, the run fails; Small is used only when requested.
 - **No code is executed from the model repository.** MLX Whisper reads only `config.json` and the weights file; there is no `trust_remote_code`, pickle or `torch.load` in its loading path (reviewed in the 0.4.3 source).
 
 ## 4. Explicit download and offline inference
@@ -80,16 +81,19 @@ Models are **never downloaded implicitly**:
 
    ```bash
    uv sync --locked --extra mlx
-   uv run --extra mlx hf download mlx-community/whisper-small-mlx \
-     --revision 45f3915923c7a79a5a5b5a7d909d39aeb0e5630e config.json weights.npz
+   uv run --extra mlx hf download mlx-community/whisper-medium-mlx \
+     --revision 7fc08c4eac4c316526498f147dfdee6f6303f975 config.json weights.npz
    ```
+
+   The Small fallback is downloaded the same way, with its own revision ([audio-processor README](../../tools/audio-processor/README.md#model-download-and-cache-management)).
 
 2. At run time the backend resolves the model with `snapshot_download(..., local_files_only=True)` and passes MLX Whisper a **local directory**. Given a repository ID instead, MLX Whisper would download the repository itself.
 3. If the model is missing, `ModelNotAvailableError` states the exact download command. There is no fallback to another model.
+4. During inference, the MLX buffer-cache limit is set to 1024 MiB by default and the previous limit is restored afterwards, also after errors and interruptions. This resolves M4: without a limit, the retained cache grew to 5–7 GiB on 6.6 minutes of audio. The limit does not cap total process memory ([Whisper benchmark evaluation, sections 9–11](whisper-benchmark-evaluation.md#9-unbounded-cache-failures)).
 
 **Verified offline behaviour:** in Step 3.3C a real transcription was run with `HF_HUB_OFFLINE` **unset** and every socket connection blocked and recorded. It made **zero network attempts**, used the pinned snapshot, left the Hugging Face cache unchanged, and reproduced the Step 3.3B output exactly. Deleting the model directory between `prepare()` and transcription produced `ModelNotAvailableError`, also without network access. No audio, transcript or metadata leaves the machine, and no paid API is used.
 
-The model occupies about 460 MiB in the Hugging Face cache (**measured** free-space change). huggingface_hub 2.5 records the file in both its shared blob store and the repository folder, but on APFS the second entry is a copy-on-write clone, not a second physical copy.
+Whisper Small occupies about 460 MiB in the Hugging Face cache, and Medium about 1.42 GiB (**measured** free-space change). huggingface_hub 2.5 records the file in both its shared blob store and the repository folder, but on APFS the second entry is a copy-on-write clone, not a second physical copy.
 
 ## 5. Step 3.3B real inference: method
 
@@ -262,14 +266,14 @@ The same pinned model and the same 59.536 s sample were run again through the fu
 
 ## 9. Step 3.3C review findings
 
-No Critical or High findings. No code changes were needed in Step 3.3C; the findings below were scheduled rather than fixed. L1–L3 were resolved in Step 3.4A, M2 in Step 3.5A, and M1, L4, L5 and L6 in Step 3.6A. M3 and M4 remain open (Step 3.9).
+No Critical or High findings. No code changes were needed in Step 3.3C; the findings below were scheduled rather than fixed. L1–L3 were resolved in Step 3.4A, M2 in Step 3.5A, and M1, L4, L5 and L6 in Step 3.6A. Step 3.9.2 added benchmark-level tooling for M3 and M4, and Step 3.9.6E.2 resolved both in production.
 
 | ID | Severity | Finding | Evidence | Planned handling |
 | --- | --- | --- | --- | --- |
 | M1 | Medium | A directory named like the repository ID relative to the working directory (for example `./mlx-community/whisper-small-mlx`) takes priority over the Hugging Face cache, so the **pinned revision is bypassed**. The result labels the model `local:whisper-small-mlx`, so it is not fully silent | Verified with a test directory | **Resolved (Step 3.6A):** separate repository (`model`, `revision`) and local (`model_path`) modes; repository IDs never consult the filesystem; regression test with a shadowing directory |
 | M2 | Medium | Decoding-window metrics are stored per segment and can be mistaken for sentence confidence | Measured in Step 3.3B | **Resolved (Step 3.5A):** excluded from the public transcript format; internal diagnostics only |
-| M3 | Medium | Weights are hash-verified at download but not at load time | Design review | Optional integrity check against the pinned SHA-256 (Step 3.9 or later) |
-| M4 | Medium | MLX keeps about 2.1 GiB of freed GPU buffers cached; long batches may hold large amounts of unified memory | Measured | Measure and set an MLX cache limit if needed (Step 3.9) |
+| M3 | Medium | Weights are hash-verified at download but not at load time | Design review | **Resolved for registered models (Step 3.9.6E.2):** production verifies SHA-256 of `config.json` and weights against the shared registry before loading and fails closed, as benchmark workers have since Step 3.9.2 ([section 3](#3-model-revision-and-integrity)). Custom models are reported as `unverified`. Remaining: the verification-to-load race ([evaluation, section 17](whisper-benchmark-evaluation.md#17-prioritized-technical-debt)) |
+| M4 | Medium | MLX keeps about 2.1 GiB of freed GPU buffers cached; long batches may hold large amounts of unified memory | Measured | **Resolved (Step 3.9.6E.2):** benchmarks showed retained cache growing to 5–7 GiB without a limit and staying near 1 GiB with 1024 MiB on 56.8-minute audio ([evaluation](whisper-benchmark-evaluation.md#10-bounded-cache-experiments)); production now applies a 1024 MiB limit and restores the previous value. Total memory is still unguarded (see section 11) |
 | L1 | Low | A non-finite end time (`inf`) passes validation; `NaN` is rejected | Verified | **Resolved (Step 3.4A):** timestamps and probabilities must be finite (type invariant) |
 | L2 | Low | Segments without words are accepted even though word timestamps are requested | Verified | **Resolved (Step 3.4A):** `segment_missing_words` error for speech text, `non_speech_segment` warning otherwise |
 | L3 | Low | Words outside their segment's time range are not detected (observed once in real output) | Measured | **Resolved (Step 3.4A):** `word_outside_segment` error, normalized within tolerance; the real case is handled |
@@ -289,8 +293,9 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 
 ## 11. Limitations
 
-- **One short sample:** results come from one 59.5 s clean, read-speech sample. Conversational speech, noise, multiple speakers and long recordings are untested.
-- **No accuracy measurement:** no reference transcripts, no word error rate.
+- **Limited samples:** sections 5–6 come from one 59.5 s clean, read-speech sample. The later benchmarks added a 6.6-minute episode and a 56.8-minute radio programme, on one Mac ([evaluation](whisper-benchmark-evaluation.md)). Noise, accents and other hardware are untested.
+- **Limited accuracy measurement:** word error rates rest on 233 words of human-reviewed (not fully verified) reference; the 56.8-minute recording has no reference.
+- **No memory or swap guard:** the cache limit does not cap total memory. A production smoke test of Medium coincided with 1,386 MiB of system swap growth (cause unverified). Resource protection is a prerequisite for batch ingestion ([evaluation, section 13](whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)).
 - **Whole-file memory use:** the entire preprocessed file is held in memory as float32 (about 230 MB per hour of audio, an estimate), and nothing is chunked or streamed.
 - **Upstream package:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which is not used during transcription.
 - **Linux:** transcription is unavailable on Linux. Since Step 3.8, CI runs the Python test suite on Linux with mocked backends; the real `mlx` test is skipped there.
@@ -308,4 +313,4 @@ Verified as correct: offline-only loading during inference, use of the pinned re
 | 3.5 | Done in Step 3.5A: public transcript JSON schema (M2) |
 | 3.6 | Done in Step 3.6A: production CLI with `transcribe` and `validate` (M1, L4–L6) |
 | 3.8 | Done in Step 3.8: Linux CI validation of the Python package ([CI governance](ci-governance.md#3-python-quality-job)) |
-| 3.9 | Accuracy comparison against reference transcripts, long-audio performance, memory benchmarking and MLX cache limits (M3, M4) |
+| 3.9 | Step 3.9.2 done: benchmark harness (pinned, hash-verified models; timing, memory, timestamp and consistency metrics; WER/CER against human-verified references; MLX cache-limit experiment). Steps 3.9.3–3.9.6: benchmarks run ([evaluation](whisper-benchmark-evaluation.md)); Step 3.9.6E.2: Medium default, load-time verification (M3) and the 1024 MiB cache limit (M4) in production ([ADR 0006](adr/0006-whisper-model-selection-bounded-mlx-cache.md)). Next: production resource protection before batch ingestion |

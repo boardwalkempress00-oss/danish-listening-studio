@@ -37,7 +37,7 @@ The Worker script, its bindings, static assets and D1 migrations are deployed by
 
 ## State
 
-Each environment stores its state in the private R2 bucket `dls-terraform-state` under `<env>/terraform.tfstate` (S3 backend, `use_lockfile` locking with R2 conditional writes). The state contains the service token secrets: never copy it into the repository, and keep encrypted backups (`terraform state pull | gpg --symmetric …`). `prevent_destroy` protects the D1 database and the R2 media bucket.
+Each environment stores its state in the private R2 bucket `dls-terraform-state` under `<env>/terraform.tfstate` (S3 backend, `use_lockfile` locking with R2 conditional writes). The state contains the service token secrets: never copy it into the repository. Back it up with `scripts/infra/terraform.sh backup-state <env>`, which writes to `~/.config/danish-listening-studio/state-backups`, a private directory outside Git. `prevent_destroy` protects the D1 database and the R2 media bucket.
 
 ## Outputs
 

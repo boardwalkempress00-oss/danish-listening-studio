@@ -9,6 +9,7 @@
 #   scripts/infra/terraform.sh verify-r2 [--other-bucket <name>]   # read-only R2 access check
 #   scripts/infra/terraform.sh status [--write-tfvars <env> --email <owner>]   # read-only account status
 #   scripts/infra/terraform.sh push-deploy-token <dev|test|prod>   # DLS_DEPLOY_API_TOKEN -> GitHub secret
+#   scripts/infra/terraform.sh backup-state <dev|test|prod>   # state copy next to the credential file
 #
 # Credential file: $DLS_CREDENTIALS_FILE, default ~/.config/danish-listening-studio/cloudflare.env
 # (template: scripts/infra/cloudflare.env.example). It must belong to you, with mode 600 in a
@@ -117,6 +118,19 @@ if [[ "${environment}" == "push-deploy-token" ]]; then
   exit 0
 fi
 unset deploy_token
+if [[ "${environment}" == "backup-state" ]]; then
+  target="${2:-}"
+  [[ "${target}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh backup-state <dev|test|prod>"
+  # Same protection as the credential file (directory 700, file 600), outside any repository.
+  backups="$(dirname "${FILE}")/state-backups"
+  (umask 077 && mkdir -p "${backups}")
+  chmod 700 "${backups}"
+  out="${backups}/${target}-$(date -u +%Y%m%dT%H%M%SZ).tfstate"
+  (umask 077 && terraform -chdir="${ROOT}/infrastructure/terraform/environments/${target}" state pull >"${out}")
+  [[ -s "${out}" ]] || fail "the state of ${target} is empty; nothing backed up"
+  echo "State of ${target} saved to ${out} (mode 600; contains service token secrets)."
+  exit 0
+fi
 if [[ "${environment}" == "status" ]]; then
   shift
   exec node "${ROOT}/scripts/infra/cloudflare-status.mjs" "$@"

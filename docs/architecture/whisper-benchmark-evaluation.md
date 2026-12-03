@@ -366,7 +366,7 @@ Priority reflects the risk to batch ingestion of real lessons.
 **Status after Milestone 1 ([ADR 0007](adr/0007-local-translation-and-guarded-batch.md)):**
 
 - **P0 (resource protection):** implemented for `batch`. The thresholds are initial values that have been exercised only on short audio.
-- **P1 (idempotency):** implemented. Lessons are keyed by the audio's SHA-256, and validated outputs are reused. The model revision is not part of the key.
+- **P1 (idempotency):** implemented. Lessons are keyed by the audio's SHA-256, and their outputs by a processing-profile fingerprint (pipeline version, model revisions and decoding settings). Validated outputs are reused only within the same profile.
 - **P1 (omission) and P1 (zero-duration words):** mitigated only. The batch manifest flags long gaps, sparse segments and zero-duration words. The omission is still unverified, and there is no playback rule yet.
 - **P2 (determinism):** not resolved. Reuse means re-runs do not regenerate outputs.
 - **P3 (verification-to-load race):** not resolved. It also applies to the translation model.

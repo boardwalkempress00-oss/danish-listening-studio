@@ -65,8 +65,7 @@ Milestones 3 and 4 deliver the learner-facing application: a bilingual player wi
 - An object URL holds the lesson's audio in memory while it plays offline; a lesson near 95 MiB uses that much memory.
 - iOS may evict website data, and Safari can do so after several weeks without use. Downloads are re-checked at start-up and shown honestly, but they are not guaranteed to persist. The app asks for persistent storage and reports the browser's answer.
 - Background playback, lock-screen controls and installation behaviour on iPhone have not been verified on a device. They depend on Safari, and Media Session support varies.
-- A vocabulary entry deleted on one device while it is being edited offline on another can reappear.
-- On a shared browser, the last user's downloads remain readable offline until someone else signs in.
+- On a shared browser, the last user's downloads remain readable offline until someone else signs in or the user signs out. **Sign out and remove local data** was added in [ADR 0010](0010-production-release.md). The vocabulary resurrection issue is fixed there with server tombstones.
 
 ## Mitigation strategies
 
@@ -78,4 +77,4 @@ Milestones 3 and 4 deliver the learner-facing application: a bilingual player wi
 
 - Lessons regularly exceed 95 MiB: add multipart upload with per-part checksums.
 - Offline audio memory becomes a problem on iPhone: serve cached ranges from the service worker.
-- More than one person uses the app: add server-side vocabulary tombstones and per-user lesson access.
+- More than one person uses the app: add per-user lesson access.

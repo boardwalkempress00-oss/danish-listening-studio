@@ -1,0 +1,210 @@
+name: Deploy
+
+# Deploys one environment (dev, test or prod) of the Worker and web app to Cloudflare.
+#
+# - Manual: Actions > Deploy > Run workflow, choose the environment (from main only).
+# - Automatic: dev after CI succeeds on a push to main, once the repository variable
+#   DLS_AUTO_DEPLOY_DEV is "true".
+#
+# Each GitHub environment (dev, test, prod) holds its own Cloudflare deployment token and
+# configuration (scripts/deploy/configure-github.mjs). prod requires the owner's approval.
+# Infrastructure (Terraform) is never applied from CI. See docs/runbooks/production.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        required: true
+        options:
+          - dev
+          - test
+          - prod
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+# One deployment per environment at a time; a running deployment is never cancelled.
+concurrency:
+  group: deploy-${{ inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Select commit and environment
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       vars.DLS_AUTO_DEPLOY_DEV == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      environment: ${{ steps.select.outputs.environment }}
+      sha: ${{ steps.select.outputs.sha }}
+    steps:
+      - name: Select the commit and require a successful CI run for it
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          INPUT_ENVIRONMENT: ${{ inputs.environment }}
+          DISPATCH_SHA: ${{ github.sha }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT}" == "workflow_dispatch" ]]; then
+            if [[ "${REF}" != "refs/heads/main" ]]; then
+              echo "::error::Deployments run from main only (got ${REF})."
+              exit 1
+            fi
+            environment="${INPUT_ENVIRONMENT}"
+            sha="${DISPATCH_SHA}"
+          else
+            environment="dev"
+            sha="${RUN_SHA}"
+          fi
+          # The commit must have passed the complete CI quality gate on main.
+          passed="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&status=success&per_page=1" --jq '.total_count')"
+          if [[ "${passed}" == "0" ]]; then
+            echo "::error::CI has not succeeded on main for ${sha}; deploy refused."
+            exit 1
+          fi
+          echo "environment=${environment}" >> "${GITHUB_OUTPUT}"
+          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
+          echo "Deploying ${sha} to ${environment}." >> "${GITHUB_STEP_SUMMARY}"
+
+  deploy:
+    name: Deploy to ${{ needs.prepare.outputs.environment }}
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    environment:
+      name: ${{ needs.prepare.outputs.environment }}
+      url: ${{ steps.configure.outputs.url }}
+    env:
+      WRANGLER_SEND_METRICS: "false"
+      DEPLOY_ENV: ${{ needs.prepare.outputs.environment }}
+      SHA: ${{ needs.prepare.outputs.sha }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.18.0"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies (lockfile only)
+        run: npm ci
+
+      - name: Build the web app
+        run: npm run build -w apps/web
+
+      - name: Render the Wrangler configuration from the environment's settings
+        id: configure
+        env:
+          DLS_APP_HOSTNAME: ${{ vars.DLS_APP_HOSTNAME }}
+          DLS_D1_DATABASE_ID: ${{ vars.DLS_D1_DATABASE_ID }}
+          DLS_ACCESS_TEAM_DOMAIN: ${{ vars.DLS_ACCESS_TEAM_DOMAIN }}
+          DLS_ACCESS_AUD: ${{ vars.DLS_ACCESS_AUD }}
+          DLS_UPLOADER_CLIENT_IDS: ${{ vars.DLS_UPLOADER_CLIENT_IDS }}
+          DLS_MONITOR_CLIENT_IDS: ${{ vars.DLS_MONITOR_CLIENT_IDS }}
+          DLS_ALLOWED_EMAILS: ${{ secrets.DLS_ALLOWED_EMAILS }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN}" ]]; then
+            echo "::error::The ${DEPLOY_ENV} environment has no CLOUDFLARE_API_TOKEN secret."
+            exit 1
+          fi
+          version="$(node -p 'require("./apps/api/package.json").version')+${SHA:0:7}"
+          DLS_APP_VERSION="${version}" node scripts/deploy/render-wrangler.mjs "${DEPLOY_ENV}"
+          {
+            echo "config=wrangler.${DEPLOY_ENV}.deploy.json"
+            echo "version=${version}"
+            echo "url=https://${DLS_APP_HOSTNAME}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Record the rollback point (current Worker version, D1 Time Travel bookmark)
+        id: before
+        working-directory: apps/api
+        env:
+          CONFIG: ${{ steps.configure.outputs.config }}
+        run: |
+          set -uo pipefail
+          # Both lookups are best effort: a first deployment has no previous version.
+          previous="$(npx wrangler deployments list --config "${CONFIG}" --json 2>/dev/null \
+            | node ../../scripts/deploy/current-version.mjs)"
+          bookmark="$(npx wrangler d1 time-travel info "dls-${DEPLOY_ENV}" --config "${CONFIG}" --json 2>/dev/null \
+            | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).bookmark??""))}catch{}})')"
+          echo "previous=${previous}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "### Rollback point"
+            echo "- Previous Worker version: \`${previous:-none (first deployment)}\`"
+            echo "- D1 bookmark before migrations: \`${bookmark:-unavailable}\`"
+            echo "  Restore with \`npx wrangler d1 time-travel restore dls-${DEPLOY_ENV} --bookmark <bookmark>\` (see the production runbook)."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Apply D1 migrations (forward-only, backward-compatible)
+        working-directory: apps/api
+        env:
+          CONFIG: ${{ steps.configure.outputs.config }}
+        run: npx wrangler d1 migrations apply DB --remote --config "${CONFIG}"
+
+      - name: Deploy the Worker and web app
+        working-directory: apps/api
+        env:
+          CONFIG: ${{ steps.configure.outputs.config }}
+        run: npx wrangler deploy --config "${CONFIG}" --message "Deploy ${SHA:0:7} via GitHub Actions"
+
+      - name: Smoke test (Access, health, D1, R2, version, least privilege, PWA files)
+        id: smoke
+        env:
+          URL: ${{ steps.configure.outputs.url }}
+          VERSION: ${{ steps.configure.outputs.version }}
+          DLS_MONITOR_CLIENT_ID: ${{ vars.DLS_MONITOR_CLIENT_ID }}
+          DLS_MONITOR_CLIENT_SECRET: ${{ secrets.DLS_MONITOR_CLIENT_SECRET }}
+        run: node scripts/deploy/smoke.mjs --url "${URL}" --environment "${DEPLOY_ENV}" --version "${VERSION}"
+
+      - name: Roll back the Worker after a failed smoke test
+        if: failure() && steps.smoke.outcome == 'failure' && steps.before.outputs.previous != ''
+        working-directory: apps/api
+        env:
+          CONFIG: ${{ steps.configure.outputs.config }}
+          PREVIOUS: ${{ steps.before.outputs.previous }}
+        run: |
+          npx wrangler rollback "${PREVIOUS}" --config "${CONFIG}" --message "Automatic rollback: smoke test failed for ${SHA:0:7}" --yes
+          echo "::error::Smoke test failed; the Worker was rolled back to ${PREVIOUS}. D1 migrations were not reverted (see the runbook)."
+
+      - name: Summary
+        if: success()
+        env:
+          URL: ${{ steps.configure.outputs.url }}
+          VERSION: ${{ steps.configure.outputs.version }}
+        run: |
+          echo "Deployed ${VERSION} to ${DEPLOY_ENV} at ${URL}" >> "${GITHUB_STEP_SUMMARY}"

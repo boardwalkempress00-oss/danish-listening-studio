@@ -5,8 +5,11 @@ import { AppError } from "./errors.ts";
 export const ACCESS_JWT_HEADER = "Cf-Access-Jwt-Assertion";
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-/** owner: the learner (an allowed email). uploader: the local processor's service token. */
-export type Role = "owner" | "uploader";
+/**
+ * owner: the learner (an allowed email). uploader: the local processor's service token.
+ * monitor: the deployment and monitoring service token, limited to health and usage.
+ */
+export type Role = "owner" | "uploader" | "monitor";
 
 export interface Principal {
   role: Role;
@@ -43,6 +46,9 @@ function principalFor(payload: JWTPayload, config: Config): Principal {
   const clientId = payload.common_name;
   if (typeof clientId === "string" && config.uploaderClientIds.has(clientId)) {
     return { role: "uploader", subject: clientId };
+  }
+  if (typeof clientId === "string" && config.monitorClientIds.has(clientId)) {
+    return { role: "monitor", subject: clientId };
   }
   throw new AppError("forbidden", "This identity is not allowed.");
 }

@@ -14,7 +14,7 @@ async function probe(check: () => Promise<boolean>): Promise<boolean> {
 }
 
 systemRoutes.get("/health", async (c) => {
-  allow(c, "owner", "uploader");
+  allow(c, "owner", "uploader", "monitor");
   const database = await probe(async () => {
     const row = await c.env.DB.prepare("SELECT 1 AS ok").first<{ ok: number }>();
     return row?.ok === 1;
@@ -33,7 +33,7 @@ systemRoutes.get("/health", async (c) => {
 });
 
 systemRoutes.get("/usage", async (c) => {
-  allow(c, "owner");
+  allow(c, "owner", "monitor");
   const { bytes, lessons } = await storedBytes(c.env.DB);
   const usage: Usage = { stored_bytes: bytes, quota_bytes: c.var.config.maxStorageBytes, lessons };
   return c.json(usage);
@@ -41,7 +41,7 @@ systemRoutes.get("/usage", async (c) => {
 
 /** The caller's identity; `user_key` lets clients namespace offline data per user. */
 systemRoutes.get("/me", async (c) => {
-  const { role, subject } = allow(c, "owner", "uploader");
+  const { role, subject } = allow(c, "owner", "uploader", "monitor");
   const digest = await sha256Hex(new TextEncoder().encode(subject) as Uint8Array<ArrayBuffer>);
   const me: Me = {
     role,

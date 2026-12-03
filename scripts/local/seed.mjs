@@ -7,6 +7,7 @@
 import { pathToFileURL } from "node:url";
 import { syntheticLessons } from "./synthetic.mjs";
 
+export { send };
 export const DEFAULT_API = "http://127.0.0.1:8787";
 const CLIENT = { "X-DLS-Client": "local-seed" };
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
@@ -20,10 +21,16 @@ export function apiOrigin(value) {
   return url.origin;
 }
 
-async function send(api, method, path, { body, type } = {}) {
-  const headers = { ...CLIENT, Accept: "application/json" };
+async function send(api, method, path, { body, type, auth = {} } = {}) {
+  const headers = { ...CLIENT, ...auth, Accept: "application/json" };
   if (type !== undefined) headers["Content-Type"] = type;
-  const response = await fetch(`${api}/api/v1${path}`, { method, headers, body });
+  // redirect: "manual" — an Access login redirect is a failure, never followed.
+  const response = await fetch(`${api}/api/v1${path}`, {
+    method,
+    headers,
+    body,
+    redirect: "manual",
+  });
   const text = await response.text();
   let data = {};
   try {
@@ -40,8 +47,11 @@ async function send(api, method, path, { body, type } = {}) {
   return data;
 }
 
-/** Ingests `lessons` into `api`; returns one {id, title, status} per lesson. */
-export async function seed(api, lessons, log = console.log) {
+/**
+ * Ingests `lessons` into `api`; returns one {id, title, status} per lesson. `auth` holds extra
+ * headers (the uploader service token for a deployed environment, see deploy/seed-synthetic).
+ */
+export async function seed(api, lessons, log = console.log, auth = {}) {
   const results = [];
   for (const lesson of lessons) {
     const base = `/lessons/${lesson.id}`;
@@ -49,6 +59,7 @@ export async function seed(api, lessons, log = console.log) {
     let state = await send(api, "PUT", base, {
       body: JSON.stringify(lesson.registration),
       type: "application/json",
+      auth,
     });
     if (state.status === "ready") {
       log(`  ${title}: already ready`);
@@ -56,15 +67,20 @@ export async function seed(api, lessons, log = console.log) {
       continue;
     }
     if (state.audio?.uploaded !== true) {
-      state = await send(api, "PUT", `${base}/audio`, { body: lesson.wav, type: "audio/wav" });
+      state = await send(api, "PUT", `${base}/audio`, {
+        body: lesson.wav,
+        type: "audio/wav",
+        auth,
+      });
     }
     if (state.transcript?.uploaded !== true) {
       await send(api, "PUT", `${base}/transcript`, {
         body: lesson.transcriptBytes,
         type: "application/json",
+        auth,
       });
     }
-    const final = await send(api, "POST", `${base}/complete`);
+    const final = await send(api, "POST", `${base}/complete`, { auth });
     if (final.status !== "ready") {
       throw new Error(`${title}: the API did not publish the lesson`);
     }

@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { parseJsonc } from "./jsonc.mjs";
+import { parseJsonc } from "../../../scripts/lib/jsonc.mjs";
 
 const raw = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 const config = parseJsonc(raw);

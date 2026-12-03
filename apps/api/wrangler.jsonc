@@ -1,6 +1,9 @@
 // Danish Listening Studio API. Top-level settings are for local development and tests only;
 // deployed environments are env.dev, env.test and env.prod. Resource IDs come from
-// `terraform output` (infrastructure/terraform); they are identifiers, not secrets.
+// `terraform output` (infrastructure/terraform); they are identifiers, not secrets. The REPLACE
+// placeholders are filled in at deployment by scripts/deploy/render-wrangler.mjs, never here.
+// Storage quotas (MAX_STORAGE_BYTES) add up to 9 GiB across dev (1), test (1) and prod (7), below
+// the account-wide R2 free tier of 10 GB-month.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "dls-api-local",
@@ -33,6 +36,7 @@
     "ACCESS_AUD": "local-test-audience",
     "ALLOWED_EMAILS": "owner@example.com",
     "UPLOADER_CLIENT_IDS": "uploader.access",
+    "MONITOR_CLIENT_IDS": "monitor.access",
     "MAX_AUDIO_BYTES": "99614720",
     "MAX_TRANSCRIPT_BYTES": "5242880",
     "MAX_STORAGE_BYTES": "1073741824"
@@ -59,6 +63,7 @@
         "ACCESS_AUD": "REPLACE-with-terraform-output-access_application_aud",
         "ALLOWED_EMAILS": "REPLACE-owner@example.com",
         "UPLOADER_CLIENT_IDS": "REPLACE-with-terraform-output-uploader_service_token_client_id",
+        "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
         "MAX_STORAGE_BYTES": "1073741824"
@@ -85,6 +90,7 @@
         "ACCESS_AUD": "REPLACE-with-terraform-output-access_application_aud",
         "ALLOWED_EMAILS": "REPLACE-owner@example.com",
         "UPLOADER_CLIENT_IDS": "REPLACE-with-terraform-output-uploader_service_token_client_id",
+        "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
         "MAX_STORAGE_BYTES": "1073741824"
@@ -111,9 +117,10 @@
         "ACCESS_AUD": "REPLACE-with-terraform-output-access_application_aud",
         "ALLOWED_EMAILS": "REPLACE-owner@example.com",
         "UPLOADER_CLIENT_IDS": "REPLACE-with-terraform-output-uploader_service_token_client_id",
+        "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
-        "MAX_STORAGE_BYTES": "8589934592"
+        "MAX_STORAGE_BYTES": "7516192768"
       }
     }
   }

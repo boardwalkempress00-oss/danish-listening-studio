@@ -26,3 +26,24 @@ output "uploader_service_token_client_secret" {
   value     = module.environment.uploader_service_token_client_secret
   sensitive = true
 }
+
+output "monitor_service_token_client_id" {
+  value = module.environment.monitor_service_token_client_id
+}
+
+output "monitor_service_token_client_secret" {
+  value     = module.environment.monitor_service_token_client_secret
+  sensitive = true
+}
+
+output "app_hostname" {
+  value = module.environment.app_hostname
+}
+
+output "account_id" {
+  value = module.environment.account_id
+}
+
+output "allowed_emails" {
+  value = module.environment.allowed_emails
+}

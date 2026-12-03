@@ -7,6 +7,9 @@
 //   npm start -- --hmr        # also run Vite with hot reload on http://127.0.0.1:5173
 //
 // Local data persists in apps/api/.wrangler/state (git-ignored); `npm run local:reset` clears it.
+//
+// For isolated runs (the end-to-end tests), DLS_LOCAL_PORT and DLS_LOCAL_STATE select another
+// port and another state directory, leaving the everyday local data untouched.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -21,12 +24,24 @@ const WEB_DIR = join(ROOT, "apps/web");
 const WEB_DIST = join(WEB_DIR, "dist");
 const WRANGLER = join(ROOT, "node_modules/wrangler/bin/wrangler.js");
 const HOST = "127.0.0.1";
-const PORT = 8787;
+const PORT = port(process.env.DLS_LOCAL_PORT ?? "8787");
+/** Wrangler's local D1 and R2 state; undefined means Wrangler's default (.wrangler/state). */
+const STATE = process.env.DLS_LOCAL_STATE;
 const API = `http://${HOST}:${PORT}`;
 const VITE = "http://127.0.0.1:5173";
 /** Local identity only: the Worker refuses to start serving with it outside ENVIRONMENT=local. */
 const DEV_EMAIL = "learner@localhost";
 const NPM = process.platform === "win32" ? "npm.cmd" : "npm";
+
+function port(value) {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1024 || number > 65535) {
+    throw new Error(`DLS_LOCAL_PORT must be a port number from 1024 to 65535: ${value}`);
+  }
+  return number;
+}
+
+const persist = STATE === undefined || STATE === "" ? [] : ["--persist-to", STATE];
 
 const args = new Set(process.argv.slice(2));
 const unknown = [...args].filter((arg) => !["--no-build", "--hmr"].includes(arg));
@@ -123,7 +138,11 @@ async function main() {
   }
 
   console.log("Applying D1 migrations to the local database...");
-  run(process.execPath, [WRANGLER, "d1", "migrations", "apply", "DB", "--local"], API_DIR);
+  run(
+    process.execPath,
+    [WRANGLER, "d1", "migrations", "apply", "DB", "--local", ...persist],
+    API_DIR,
+  );
 
   const devArgs = [
     WRANGLER,
@@ -135,6 +154,7 @@ async function main() {
     "--var",
     `DEV_AUTH_EMAIL:${DEV_EMAIL}`,
     "--show-interactive-dev-session=false",
+    ...persist,
   ];
   if (!existsSync(WEB_DIST)) {
     placeholder = mkdtempSync(join(tmpdir(), "dls-assets-"));

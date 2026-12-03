@@ -46,7 +46,18 @@ vocabularyRoutes.get("/vocabulary", async (c) => {
   return c.json({ vocabulary: results });
 });
 
-/** Creates or updates an entry under a client-generated UUID; the latest client write wins. */
+/** True when the entry ID was deleted; deleted IDs are never recreated (migration 0003). */
+async function wasDeleted(c: AppContext, id: string): Promise<boolean> {
+  const row = await c.env.DB.prepare("SELECT 1 AS gone FROM vocabulary_deletions WHERE id = ?")
+    .bind(id)
+    .first<{ gone: number }>();
+  return row !== null;
+}
+
+/**
+ * Creates or updates an entry under a client-generated UUID; the latest client write wins.
+ * A deletion always wins: writing to a deleted entry answers 410 `gone`.
+ */
 vocabularyRoutes.put("/vocabulary/:id", async (c) => {
   const { subject } = allow(c, "owner");
   const id = entryId(c);
@@ -76,6 +87,9 @@ vocabularyRoutes.put("/vocabulary/:id", async (c) => {
   }
   const segmentId = lessonId === null ? null : optionalInteger(body, "segment_id", 0, 1_000_000);
   const clientUpdatedAt = integer(body, "client_updated_at", 0, 8_640_000_000_000_000);
+  if (await wasDeleted(c, id)) {
+    throw new AppError("gone", "This vocabulary entry was deleted.");
+  }
   const timestamp = now();
   const result = await c.env.DB.prepare(
     `INSERT INTO vocabulary (id, user_id, danish, english, note, lesson_id, segment_id,
@@ -114,10 +128,22 @@ vocabularyRoutes.put("/vocabulary/:id", async (c) => {
   return c.json({ applied: result.meta.changes > 0, entry: stored });
 });
 
+/** Deletes an entry and records a tombstone, atomically. Idempotent. */
 vocabularyRoutes.delete("/vocabulary/:id", async (c) => {
   const { subject } = allow(c, "owner");
-  await c.env.DB.prepare("DELETE FROM vocabulary WHERE id = ? AND user_id = ?")
-    .bind(entryId(c), subject)
-    .run();
+  const id = entryId(c);
+  const owner = await c.env.DB.prepare("SELECT user_id FROM vocabulary WHERE id = ?")
+    .bind(id)
+    .first<{ user_id: string }>();
+  if (owner !== null && owner.user_id !== subject) {
+    // Another user's entry: behave as if it did not exist, and do not block that ID for them.
+    return c.body(null, 204);
+  }
+  await c.env.DB.batch([
+    c.env.DB.prepare("DELETE FROM vocabulary WHERE id = ? AND user_id = ?").bind(id, subject),
+    c.env.DB.prepare(
+      "INSERT OR IGNORE INTO vocabulary_deletions (id, user_id, deleted_at) VALUES (?, ?, ?)",
+    ).bind(id, subject, now()),
+  ]);
   return c.body(null, 204);
 });

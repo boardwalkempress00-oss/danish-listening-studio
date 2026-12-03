@@ -2,7 +2,7 @@
 
 A personal, AI-assisted Danish listening-practice application. Import Danish audio, generate a word-timestamped Danish transcript and a synchronized English translation, then practise with transcript-highlighted playback, sentence repetition and speed control — online or offline on iPhone.
 
-> **Status: in development.** The local bilingual processor, the Cloudflare backend, the bilingual web player and the offline PWA (Milestones 1–4) are implemented and run locally with one command. No cloud resources are provisioned or deployed yet. See [Quick start](#quick-start) and [Current project status](#current-project-status).
+> **Status: in development.** The local bilingual processor, the Cloudflare backend, the bilingual web player and the offline PWA (Milestones 1–4) are implemented and run locally with one command. The production release tooling (Milestone 5) is ready: Terraform with remote state, a gated Deploy workflow with smoke tests and automatic rollback, and daily monitoring. No cloud resources are provisioned or deployed yet; that waits for the [Cloudflare onboarding](docs/runbooks/cloudflare-onboarding.md) and the owner's approval. See [Quick start](#quick-start) and [Current project status](#current-project-status).
 
 ## Quick start
 
@@ -149,13 +149,13 @@ Phases are sequential targets, not commitments to dates.
 | --- | --- | --- |
 | 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
 | 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | Implemented for Python, TypeScript and Terraform; web tooling planned |
-| 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Implemented (Milestone 2), validated offline; not applied (needs account approval). Local state; remote backend planned |
+| 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Implemented (Milestones 2 and 5), validated offline; not applied (needs account approval). Remote state in R2 ([ADR 0010](docs/architecture/adr/0010-production-release.md)) |
 | 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Implemented (Milestone 1): transcription (Whisper Medium), local translation (OPUS-MT), guarded idempotent batch mode. Real-model bilingual smoke test passed ([runbook, section 8](docs/runbooks/bilingual-batch.md#8-measured-behaviour-milestone-1-smoke-test-2026-12-03)) |
 | 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Implemented (Milestone 2): Access JWT verification, idempotent ingestion, Range streaming, progress, vocabulary; not deployed |
 | 5. Web player | Synchronized playback, highlighting, sentence repeat, speed control | Implemented (Milestone 3) |
 | 6. Offline PWA | Service worker, offline audio and transcript caching on iPhone | Implemented (Milestone 4); iPhone checks pending ([runbook](docs/runbooks/pwa-iphone.md)) |
 | 7. Progress sync | Cross-device progress with conflict handling | Implemented (Milestone 4) |
-| 8. Hardening | Observability, runbooks, backup/restore, security review | Planned |
+| 8. Production release | Deployment workflow, environment protection, smoke tests, rollback, monitoring, cost safeguards, runbooks | Prepared (Milestone 5): [production runbook](docs/runbooks/production.md); waits for Cloudflare account setup and approval |
 
 ## Cost optimization strategy
 
@@ -176,11 +176,11 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | Monorepo directory layout and `.gitignore` | Implemented |
 | Project documentation and ADRs | Implemented (this documentation set) |
 | Application code (web, API, shared, processor) | Processor: audio preprocessing, transcription CLI (default model Whisper Medium, [ADR 0006](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)) and benchmark harness implemented ([README](tools/audio-processor/README.md)). Local translation and guarded batch processing produce bilingual lessons ([ADR 0007](docs/architecture/adr/0007-local-translation-and-guarded-batch.md), [runbook](docs/runbooks/bilingual-batch.md)). Shared: transcript JSON Schema plus TypeScript validator and identity. API: Hono Worker ([README](apps/api/README.md)). Web: React PWA ([README](apps/web/README.md)) |
-| Infrastructure (Terraform) | Written and validated offline (`fmt`, `validate`, mocked-provider tests); no cloud resources provisioned |
+| Infrastructure (Terraform) | Written and validated offline (`fmt`, `validate`, mocked-provider tests), remote R2 state backend; no cloud resources provisioned |
 | CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, TypeScript Quality, End-to-end, Terraform Validation, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
 | Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
-| Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. TypeScript: Biome, type-check, Vitest in `workerd`, Wrangler dry-run build. Terraform: fmt, validate, tests. Deployment: manual, see runbook |
-| Tests | Python processor: 939 tests, 100% line and branch coverage. Shared: 49. Web: 61 (Vitest, jsdom). API: 80 plus 5 configuration checks. Local scripts: 9. End-to-end: 6 Playwright tests on desktop and mobile viewports against the local stack. All run in CI ([testing strategy](docs/architecture/testing-strategy.md)) |
+| Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. TypeScript: Biome, type-check, Vitest in `workerd`, Wrangler dry-run build. Terraform: fmt, validate, tests. Deployment: `Deploy` workflow (CI-gated, GitHub environments `dev`, `test`, `prod` with owner approval, smoke test, automatic rollback) and daily `Monitor` workflow; see the [production runbook](docs/runbooks/production.md) |
+| Tests | Python processor: 939 tests, 100% line and branch coverage. Shared: 49. Web: 62 (Vitest, jsdom). API: 87 plus 5 configuration checks. Local and deployment scripts: 22. End-to-end: 8 Playwright tests on desktop and mobile viewports against the local stack. All run in CI ([testing strategy](docs/architecture/testing-strategy.md)) |
 | Deployments | None |
 
 The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.

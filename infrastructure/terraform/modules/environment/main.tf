@@ -16,6 +16,11 @@ resource "cloudflare_r2_bucket" "media" {
   name          = local.r2_bucket_name
   location      = var.r2_location_hint
   storage_class = "Standard"
+
+  # Holds the lessons: never destroyed or replaced by Terraform (remove this only deliberately).
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "cloudflare_r2_managed_domain" "media" {
@@ -35,6 +40,11 @@ resource "cloudflare_d1_database" "main" {
   read_replication = {
     mode = "disabled"
   }
+
+  # Holds progress and vocabulary: never destroyed or replaced by Terraform.
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 # -----------------------------------------------------------------------------
@@ -45,6 +55,14 @@ resource "cloudflare_d1_database" "main" {
 resource "cloudflare_zero_trust_access_service_token" "uploader" {
   account_id = var.account_id
   name       = "${local.base_name}-uploader"
+  duration   = var.uploader_service_token_duration
+}
+
+# Service token for deployment smoke tests and monitoring. The Worker lets it read only
+# /health, /usage and /me (MONITOR_CLIENT_IDS); it cannot read lessons or upload.
+resource "cloudflare_zero_trust_access_service_token" "monitor" {
+  account_id = var.account_id
+  name       = "${local.base_name}-monitor"
   duration   = var.uploader_service_token_duration
 }
 
@@ -75,6 +93,18 @@ resource "cloudflare_zero_trust_access_policy" "uploader" {
   }]
 }
 
+resource "cloudflare_zero_trust_access_policy" "monitor" {
+  account_id = var.account_id
+  name       = "${local.base_name}-monitor"
+  decision   = "non_identity"
+
+  include = [{
+    service_token = {
+      token_id = cloudflare_zero_trust_access_service_token.monitor.id
+    }
+  }]
+}
+
 resource "cloudflare_zero_trust_access_application" "app" {
   account_id       = var.account_id
   name             = local.access_app_name
@@ -101,6 +131,10 @@ resource "cloudflare_zero_trust_access_application" "app" {
     {
       id         = cloudflare_zero_trust_access_policy.uploader.id
       precedence = 2
+    },
+    {
+      id         = cloudflare_zero_trust_access_policy.monitor.id
+      precedence = 3
     },
   ]
 }

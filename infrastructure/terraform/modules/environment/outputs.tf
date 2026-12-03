@@ -33,3 +33,29 @@ output "uploader_service_token_client_secret" {
   value       = cloudflare_zero_trust_access_service_token.uploader.client_secret
   sensitive   = true
 }
+
+output "monitor_service_token_client_id" {
+  description = "Client ID of the monitor service token (deployment smoke tests and monitoring)."
+  value       = cloudflare_zero_trust_access_service_token.monitor.client_id
+}
+
+output "monitor_service_token_client_secret" {
+  description = "Client secret of the monitor service token. Only available at creation time."
+  value       = cloudflare_zero_trust_access_service_token.monitor.client_secret
+  sensitive   = true
+}
+
+output "app_hostname" {
+  description = "Hostname of the environment (passthrough), used for the Worker route and smoke tests."
+  value       = var.app_hostname
+}
+
+output "account_id" {
+  description = "Cloudflare account ID (passthrough), used by Wrangler."
+  value       = var.account_id
+}
+
+output "allowed_emails" {
+  description = "Owner email addresses (passthrough), for the Worker's ALLOWED_EMAILS."
+  value       = var.allowed_emails
+}

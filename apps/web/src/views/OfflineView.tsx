@@ -1,7 +1,7 @@
 import type { Lesson } from "@dls/shared";
 import { useCallback, useEffect, useState } from "react";
 import { Icon } from "../components/Icon.tsx";
-import type { Download } from "../lib/db.ts";
+import { ACCESS_LOGOUT_PATH, type Download, forgetEverything } from "../lib/db.ts";
 import { formatBytes } from "../lib/format.ts";
 import { requestPersistence, type StorageInfo, storageInfo } from "../lib/offline.ts";
 import { lessonHref } from "../router.ts";
@@ -19,12 +19,93 @@ export function syncDescription(status: ReturnType<typeof useSyncStatus>, online
       : "Offline: changes are saved on this device and sync later.";
   }
   if (status.state === "syncing") return "Syncing…";
-  if (status.state === "signed-out") return "Sign in again to sync (reload the page).";
+  if (status.state === "signed-out") {
+    return status.pending > 0
+      ? `Your session has expired: ${status.pending} change(s) wait until you sign in again.`
+      : "Your session has expired: sign in again to sync.";
+  }
   if (status.state === "error") return `Sync failed: ${status.message ?? "unknown error"}`;
   if (status.pending > 0) return `${status.pending} change(s) waiting to sync.`;
   return status.lastSyncedAt === null
     ? "Not synced yet."
     : `Synced at ${new Date(status.lastSyncedAt).toLocaleTimeString()}.`;
+}
+
+/** Signs out and removes all private data (downloads, progress, vocabulary) from this device. */
+function SignOutPanel() {
+  const { db, me, sync } = useSession();
+  const online = useOnline();
+  const status = useSyncStatus();
+  const [step, setStep] = useState<"idle" | "confirm" | "working">("idle");
+  const [pending, setPending] = useState(0);
+  const devAuth = me?.dev_auth === true;
+
+  const start = async () => {
+    setStep("working");
+    if (online) {
+      await sync.sync();
+    }
+    setPending(await sync.pendingCount());
+    setStep("confirm");
+  };
+
+  const finish = async () => {
+    setStep("working");
+    await forgetEverything(db);
+    if (devAuth) {
+      // Local development authentication cannot sign out; start again with an empty device.
+      window.location.hash = "#/";
+      window.location.reload();
+    } else {
+      window.location.assign(ACCESS_LOGOUT_PATH);
+    }
+  };
+
+  return (
+    <section className="panel" aria-labelledby="account-heading">
+      <h2 id="account-heading">Account</h2>
+      <p>
+        {me?.email !== null && me?.email !== undefined ? (
+          <>
+            Signed in as <strong>{me.email}</strong>.
+          </>
+        ) : (
+          "Offline: signed in on this device earlier."
+        )}
+      </p>
+      {step === "confirm" ? (
+        <div className="confirm" role="alertdialog" aria-labelledby="signout-question">
+          <p id="signout-question">
+            {pending > 0 ? (
+              <strong>{pending} change(s) have not reached the server and will be lost. </strong>
+            ) : null}
+            Remove all downloads, progress and vocabulary from this device
+            {devAuth ? "" : " and sign out"}? Synchronized data stays on the server.
+          </p>
+          <button type="button" className="button small danger" onClick={() => void finish()}>
+            {devAuth ? "Remove local data" : "Sign out and remove"}
+          </button>
+          <button type="button" className="button small" onClick={() => setStep("idle")}>
+            Cancel
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="button small"
+          disabled={step === "working" || status.state === "syncing"}
+          onClick={() => void start()}
+        >
+          {devAuth ? "Remove local data from this device" : "Sign out and remove local data"}
+        </button>
+      )}
+      {devAuth && (
+        <p className="muted small">
+          Local development mode signs in automatically, so this only clears the device.
+        </p>
+      )}
+    </section>
+  );
 }
 
 export function OfflineView() {
@@ -68,6 +149,20 @@ export function OfflineView() {
         >
           <Icon name="sync" size={16} /> Sync now
         </button>
+        {status.state === "signed-out" && online && (
+          <button
+            type="button"
+            className="button small primary"
+            onClick={() => window.location.reload()}
+          >
+            Sign in again
+          </button>
+        )}
+        {status.state === "signed-out" && (
+          <p className="muted small">
+            Your changes are kept on this device and sync after you sign in.
+          </p>
+        )}
       </section>
 
       <section className="panel" aria-labelledby="storage-heading">
@@ -164,6 +259,8 @@ export function OfflineView() {
           </>
         )}
       </section>
+      <SignOutPanel />
+
       <p className="muted small">
         Downloads, progress and vocabulary on this device belong to the signed-in user. If someone
         else signs in on this browser, they are deleted from the device first.

@@ -131,3 +131,32 @@ describe("local development authentication (DEV_AUTH_EMAIL)", () => {
     }
   });
 });
+
+describe("monitor service token", () => {
+  it("reads health, usage and its identity only", async () => {
+    expect((await call("/api/v1/health", { as: "monitor" })).status).toBe(200);
+    const usage = await call("/api/v1/usage", { as: "monitor" });
+    expect(usage.status).toBe(200);
+    expect(await usage.json()).toMatchObject({ quota_bytes: expect.any(Number) });
+    const me = (await (await call("/api/v1/me", { as: "monitor" })).json()) as Me;
+    expect(me).toMatchObject({ role: "monitor", email: null });
+    for (const path of ["/api/v1/lessons", "/api/v1/progress", "/api/v1/vocabulary"]) {
+      const response = await call(path, { as: "monitor" });
+      expect(response.status).toBe(403);
+      expect(await errorCode(response)).toBe("forbidden");
+    }
+    const upload = await call(`/api/v1/lessons/${"a".repeat(32)}`, {
+      as: "monitor",
+      json: { title: "x" },
+    });
+    expect(upload.status).toBe(403);
+  });
+
+  it("is refused when its client ID is not configured", async () => {
+    const response = await call("/api/v1/health", {
+      as: "monitor",
+      env: { MONITOR_CLIENT_IDS: "" },
+    });
+    expect(response.status).toBe(403);
+  });
+});

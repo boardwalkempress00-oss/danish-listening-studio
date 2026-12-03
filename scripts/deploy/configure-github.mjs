@@ -2,12 +2,14 @@
 // Monitor workflows can render the Wrangler configuration and run smoke tests. Run by the owner
 // after `terraform apply`, with the GitHub CLI signed in.
 //
-//   node scripts/deploy/configure-github.mjs <dev|test|prod> [--dry-run]
+//   node scripts/deploy/configure-github.mjs <dev|test|prod> [--enable-monitor] [--dry-run]
 //
 // Identifiers become environment variables; the allowed emails and the monitor token secret
 // become environment secrets (sent to `gh` on stdin, never printed or passed as arguments).
-// The deployment API token is NOT handled here: set it yourself with
-//   gh secret set CLOUDFLARE_API_TOKEN --env <env>     (gh prompts for it, hidden)
+// The scheduled Monitor workflow checks an environment only once its settings exist in the
+// `monitor` GitHub environment; pass --enable-monitor after the first successful deployment, so
+// the daily check does not fail while no Worker exists yet.
+// The deployment API token is NOT handled here: `scripts/infra/terraform.sh push-deploy-token <env>`.
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -70,7 +72,9 @@ function run(command, args, { input, cwd = ROOT } = {}) {
 export function main(argv = process.argv.slice(2)) {
   const environment = argv[0] ?? "";
   if (!ENVIRONMENTS.includes(environment)) {
-    throw new Error(`Usage: configure-github.mjs <${ENVIRONMENTS.join("|")}> [--dry-run]`);
+    throw new Error(
+      `Usage: configure-github.mjs <${ENVIRONMENTS.join("|")}> [--enable-monitor] [--dry-run]`,
+    );
   }
   const dryRun = argv.includes("--dry-run");
   // Reads the remote state with the protected local credentials (scripts/infra/terraform.sh);
@@ -89,10 +93,16 @@ export function main(argv = process.argv.slice(2)) {
     }
   };
   apply(environment, settings);
-  apply("monitor", settings.monitor);
+  if (argv.includes("--enable-monitor")) {
+    apply("monitor", settings.monitor);
+  } else {
+    console.log(
+      `Monitoring of ${environment} not enabled; after the first deployment run again with --enable-monitor.`,
+    );
+  }
   console.log(
-    `\nDone. If not set yet: gh secret set CLOUDFLARE_API_TOKEN --env ${environment}` +
-      ` (the deployment token; gh asks for it without echoing).`,
+    `\nDone. If not set yet: scripts/infra/terraform.sh push-deploy-token ${environment}` +
+      " (the deployment token, sent to GitHub on stdin).",
   );
 }
 

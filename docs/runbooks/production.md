@@ -37,12 +37,14 @@ scripts/infra/terraform.sh dev plan -out=tfplan
 
 ```sh
 scripts/infra/terraform.sh dev apply tfplan
+scripts/infra/terraform.sh verify dev          # read-only: resources, private bucket, Access policies
+scripts/infra/terraform.sh dev plan -detailed-exitcode   # must exit 0: no drift
 scripts/infra/terraform.sh backup-state dev    # copy in ~/.config/danish-listening-studio/state-backups (600)
 node scripts/deploy/configure-github.mjs dev   # copies outputs to GitHub; prints names only
 scripts/infra/terraform.sh push-deploy-token dev   # dls-deploy token -> GitHub secret (stdin)
 ```
 
-If not done yet, set the deployment token with `gh secret set CLOUDFLARE_API_TOKEN --env dev`.
+`verify` checks every resource against the module's intent: the bucket has no r2.dev or custom domain, the owner policy admits only the emails in `terraform.tfvars`, and each service policy admits only its own token. It then probes the hostname without credentials. Before the first deployment that probe reports `WAIT`, because workers.dev answers error 1042 (no Worker) and Access cannot be observed yet.
 
 ## 3. Deploy
 
@@ -69,6 +71,13 @@ The workflow:
 **Promotion:** deploy the same commit to `dev`, then `test`, then `prod`. Each run deploys the commit that `main` points to, so do not merge in between, or dispatch the earlier commit's run again with **Re-run all jobs**.
 
 ## 4. Verify
+
+After the first successful deployment of an environment:
+
+```sh
+scripts/infra/terraform.sh verify dev                       # the Access probe must now PASS
+node scripts/deploy/configure-github.mjs dev --enable-monitor   # start the daily Monitor check
+```
 
 The smoke test runs automatically. To run it by hand, use the monitor token from `terraform output`:
 

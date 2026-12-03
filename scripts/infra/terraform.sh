@@ -8,6 +8,7 @@
 #   scripts/infra/terraform.sh check        # validates the credential file, prints names only
 #   scripts/infra/terraform.sh verify-r2 [--other-bucket <name>]   # read-only R2 access check
 #   scripts/infra/terraform.sh status [--write-tfvars <env> --email <owner>]   # read-only account status
+#   scripts/infra/terraform.sh verify <dev|test|prod>   # read-only check of provisioned resources
 #   scripts/infra/terraform.sh push-deploy-token <dev|test|prod>   # DLS_DEPLOY_API_TOKEN -> GitHub secret
 #   scripts/infra/terraform.sh backup-state <dev|test|prod>   # state copy next to the credential file
 #
@@ -134,6 +135,11 @@ fi
 if [[ "${environment}" == "status" ]]; then
   shift
   exec node "${ROOT}/scripts/infra/cloudflare-status.mjs" "$@"
+fi
+if [[ "${environment}" == "verify" ]]; then
+  # Read-only check of an environment's resources and Access protection.
+  shift
+  exec node "${ROOT}/scripts/infra/verify-environment.mjs" "$@"
 fi
 if [[ "${environment}" == "verify-r2" ]]; then
   # Read-only R2 check of the state credentials (scripts/infra/r2-check.mjs).

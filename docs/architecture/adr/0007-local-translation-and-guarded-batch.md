@@ -21,18 +21,9 @@ The [transcript contract](../transcript-data-contract.md) already reserves a per
    - **Size:** 8 files, 467,950,598 bytes, of which 465,012,530 bytes are float16 safetensors weights.
    - **Published quality (dan→eng):** BLEU 65.9 on Tatoeba and 49.3 on FLORES-101.
 2. **Pinned and verified:** every file's size and SHA-256 is pinned in `marian_backend.py`. They are checked before loading, and any mismatch fails closed. The weights are loaded with `use_safetensors=True`, so pickle is never executed. The model is never downloaded implicitly.
-3. **Alternatives rejected:**
-
-   | Alternative | Reason |
-   | --- | --- |
-   | `opus-mt-da-en` | Ships only a pickle `pytorch_model.bin` |
-   | NLLB-200 | Non-commercial licence (CC-BY-NC) |
-   | MADLAD-400 3B and 7B-class LLMs | Several GB; would compete with Whisper for 16 GiB |
-   | Cloud translation | Excluded by ADR 0002 and the privacy rules |
-
-4. **Unit of translation:** the transcript segment. Each English text inherits its segment's timestamps. Danish text, word timings and identifiers are never modified, and segments without speech are not translated. There is no word-level cross-language alignment.
-5. **Decoding:** beam search (4 beams), no sampling, and a token limit capped at the model's position limit.
-6. **Provenance:** the model, revision, integrity and device are recorded in the lesson manifest and the batch report, not in the public transcript. This keeps contract version 1 unchanged.
+3. **Unit of translation:** the transcript segment. Each English text inherits its segment's timestamps. Danish text, word timings and identifiers are never modified, and segments without speech are not translated. There is no word-level cross-language alignment.
+4. **Decoding:** beam search (4 beams), no sampling, and a token limit capped at the model's position limit.
+5. **Provenance:** the model, revision, integrity and device are recorded in the lesson manifest and the batch report, not in the public transcript. This keeps contract version 1 unchanged.
 
 ### Batch processing
 
@@ -50,15 +41,44 @@ The [transcript contract](../transcript-data-contract.md) already reserves a per
 5. **Quality warnings:** the manifest flags gaps of 10 s or more between segments, sparse segments (8 s or longer with fewer than 0.5 words per second) and zero-duration words. These warnings help locate possible omissions; they do not fix them.
 6. **Private output:** batch output must be in a git-ignored location or outside the repository, which is checked before the batch starts. Reports contain file names and hashes, never paths or transcript text.
 
-## Consequences
+## Alternatives considered
+
+| Alternative | Reason not chosen |
+| --- | --- |
+| `Helsinki-NLP/opus-mt-da-en` | Ships only a pickle `pytorch_model.bin`, which can execute code when loaded |
+| NLLB-200 | Non-commercial licence (CC-BY-NC) |
+| MADLAD-400 3B and 7B-class LLMs | Several GB; they would compete with Whisper for 16 GiB |
+| Cloud translation | Excluded by ADR 0002 and the privacy rules |
+| One process for the whole batch | Model memory accumulates and a runaway stage cannot be stopped safely |
+| Output-based idempotency | Whisper output differs between processes, so outputs cannot identify a lesson |
+
+## Positive consequences
 
 - One command turns a folder of Danish audio into validated bilingual transcripts, and an interrupted batch can be resumed.
+- Memory and swap are bounded per stage. A stage can be stopped without leaving partial outputs.
+- The translation model is pinned, and decoding uses no sampling (beam search). Repeated decoding in one process was identical in tests; reproducibility across processes has not been measured.
+- Contract version 1 is unchanged, so consumers need no update.
+
+## Negative consequences and trade-offs
+
 - Translation adds an optional `translate` extra (Transformers, SentencePiece, and PyTorch, which `mlx-whisper` already brings in). It is supported on Apple Silicon only, like `mlx`.
-- Child processes add model-load time to every stage: a few seconds per file. This is accepted in exchange for bounded memory and safe termination.
-- **Not resolved, only reported or reduced:**
-  - the suspected Medium omission;
-  - zero-duration words (no playback rule yet);
-  - cross-process non-determinism, which idempotent reuse hides from re-runs but does not fix;
-  - the verification-to-load race, which also applies to the translation model.
-- Reuse does not consider the model revision: changing the model does not reprocess existing lessons. Reprocessing means writing to a new output directory.
+- Child processes add model-load time to every stage: a few seconds per file.
+- Translation is segment-level only, with no word-level alignment between the languages.
+- Reuse does not consider the model revision: changing the model does not reprocess existing lessons.
+- Single-file `transcribe` and `translate` are not resource-guarded.
 - Translation quality on this project's audio has been checked only on a small sample.
+
+## Mitigation strategies
+
+- **Model revision not in the reuse key:** reprocess with a new output directory. The manifest records the models used.
+- **Possible omissions and zero-duration words:** the quality warnings point to the places to review. They do not fix them.
+- **Unguarded single-file commands:** use `batch` for real workloads.
+- **Integrity:** pinned hashes are checked before every load. The verification-to-load race is not resolved, and it also applies to this model.
+- **Cross-process non-determinism:** not resolved. Idempotent reuse means re-runs do not regenerate outputs.
+
+## Conditions for revisiting
+
+- Translation quality on real lessons is poor, or a better model with a permissive licence and safetensors weights becomes available.
+- Long-audio batches hit the resource limits regularly, or the thresholds prove too strict or too loose.
+- Sentence segmentation or word alignment between the languages is needed by the player.
+- Processing moves to another machine class (no Apple Silicon, or less memory).

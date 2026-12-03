@@ -473,9 +473,10 @@ def _tiny_model(directory: Path) -> Path:  # pragma: no cover - runs only with t
     """Build a tiny random-weight Marian model with real SentencePiece vocabularies."""
     import io
 
-    import sentencepiece
-    import torch
-    import transformers
+    # Imported dynamically: the extra is optional, so its modules are untyped here.
+    sentencepiece: Any = importlib.import_module("sentencepiece")
+    torch: Any = importlib.import_module("torch")
+    transformers: Any = importlib.import_module("transformers")
 
     directory.mkdir(parents=True)
     words = ("hej verden god morgen tak for sidst vi ses i morgen " * 20).split()

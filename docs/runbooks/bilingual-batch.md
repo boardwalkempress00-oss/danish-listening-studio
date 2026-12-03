@@ -111,7 +111,7 @@ The command adds `translations.en` to every speech segment. It refuses a transcr
 | "is not in the local Hugging Face cache" or "is missing" | Download the model (section 2) |
 | "has … bytes, expected" or "has SHA-256 …, expected" | The local file differs from the pinned file. Delete that snapshot and download it again |
 | "inside the repository but not ignored by Git" | Use `data/transcripts/` or a directory outside the repository |
-| "has no English translation" | A `--no-translate` run was interrupted before its manifest was written. Remove that `transcript.json`, or use another output directory
+| "has no English translation" | A `--no-translate` run was interrupted before its manifest was written. Remove that `transcript.json`, or use another output directory |
 | "Another batch is already running" | Wait for it to finish. The lock is released automatically when that process exits |
 | Batch stopped: `memory_pressure` or `swap_growth` | Free memory and re-run. The report's `stop_detail` gives the measured values |
 | A file failed | The report's stage record gives the error type and message |

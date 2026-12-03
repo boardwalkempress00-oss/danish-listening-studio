@@ -4,7 +4,7 @@ React 19 + TypeScript + Vite PWA: podcast library, bilingual synchronized player
 
 ## Run
 
-From the repository root: `npm start` (built app served by the local Worker at http://127.0.0.1:8787) or `npm start -- --hmr` (Vite with hot reload at http://127.0.0.1:5173, proxying `/api`). See the [local development runbook](../../docs/runbooks/local-development.md).
+From the repository root: `npm start` (built app served by the local Worker at `http://127.0.0.1:8787`) or `npm start -- --hmr` (Vite with hot reload at `http://127.0.0.1:5173`, proxying `/api`). See the [local development runbook](../../docs/runbooks/local-development.md).
 
 ## Structure
 

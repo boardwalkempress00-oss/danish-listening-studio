@@ -25,11 +25,14 @@ export default defineConfig({
     { name: "mobile-chromium", use: { ...devices["Pixel 7"] } },
   ],
   webServer: {
-    command: "npm start --prefix ../..",
+    // Run the start script directly (not through npm) so the shutdown signal reaches it;
+    // it stops wrangler and its own children on SIGTERM.
+    command: "node ../../scripts/local/start.mjs",
     url: `${baseURL}/api/v1/health`,
-    reuseExistingServer: true,
+    reuseExistingServer: process.env.CI === undefined,
     timeout: 180_000,
+    gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 },
     stdout: "ignore",
-    stderr: "pipe",
+    stderr: "ignore",
   },
 });

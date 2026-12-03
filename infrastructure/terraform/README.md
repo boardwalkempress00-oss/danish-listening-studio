@@ -2,7 +2,7 @@
 
 Declares the per-environment Cloudflare resources of Danish Listening Studio (ADR 0004).
 
-```
+```text
 modules/environment/        reusable module (+ offline tests with a mocked provider)
 environments/{dev,test,prod} separate root modules, separate local state
 ```

@@ -40,13 +40,23 @@ import importlib.util  # noqa: E402
 import json  # noqa: E402
 import socket  # noqa: E402
 import subprocess  # noqa: E402
+import sys  # noqa: E402
 from collections.abc import Callable, Iterator, Sequence  # noqa: E402
+from types import ModuleType  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
 
+from audio_processor import model_registry  # noqa: E402
 from audio_processor.ffmpeg import FfmpegTools  # noqa: E402
 from audio_processor.mlx_backend import is_supported_platform  # noqa: E402
+from tests.mlx_support import (  # noqa: E402
+    FakeMlxCore,
+    FakeMlxWhisper,
+    RegistryHub,
+    SyntheticRegistry,
+    fake_numpy,
+)
 
 FFMPEG_PATH = shutil.which("ffmpeg")
 HAS_FFMPEG = FFMPEG_PATH is not None and shutil.which("ffprobe") is not None
@@ -334,3 +344,47 @@ def ffprobe_json(
 TARGET_PROBE = ffprobe_json(
     format_name="wav", codec_name="pcm_s16le", sample_rate="16000", channels=1
 )
+
+
+# --- Fake MLX modules and synthetic registered models (see tests/mlx_support.py) -----------
+
+
+@pytest.fixture
+def apple_silicon(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+
+
+@pytest.fixture
+def fake_core(monkeypatch: pytest.MonkeyPatch) -> FakeMlxCore:
+    core = FakeMlxCore()
+    package = ModuleType("mlx")
+    package.core = core  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mlx", package)
+    monkeypatch.setitem(sys.modules, "mlx.core", core)
+    return core
+
+
+@pytest.fixture
+def fake_mlx(
+    monkeypatch: pytest.MonkeyPatch, apple_silicon: None, fake_core: FakeMlxCore
+) -> FakeMlxWhisper:
+    module = FakeMlxWhisper()
+    monkeypatch.setitem(sys.modules, "mlx_whisper", module)
+    monkeypatch.setitem(sys.modules, "numpy", fake_numpy())
+    return module
+
+
+@pytest.fixture
+def registry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> SyntheticRegistry:
+    """Install a synthetic registry as the backend default, with a matching offline hub."""
+    synthetic = SyntheticRegistry(tmp_path / "hub")
+    monkeypatch.setattr(model_registry, "TRUSTED_MODELS", tuple(synthetic.models))
+    return synthetic
+
+
+@pytest.fixture
+def registry_hub(monkeypatch: pytest.MonkeyPatch, registry: SyntheticRegistry) -> RegistryHub:
+    hub = RegistryHub(registry.cache_dir)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    return hub

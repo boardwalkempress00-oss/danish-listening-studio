@@ -18,14 +18,21 @@ The `mlx` extra adds about 1.1 GB to the virtual environment. It installs nothin
 
 ## 2. Explicit model download (once)
 
-Models are **never downloaded automatically**. Download the default pinned model explicitly; this is the only step that uses the network:
+Models are **never downloaded automatically**. Download the default pinned model (Whisper Medium) explicitly; this is the only step that uses the network:
+
+```bash
+uv run --extra mlx hf download mlx-community/whisper-medium-mlx \
+  --revision 7fc08c4eac4c316526498f147dfdee6f6303f975 config.json weights.npz
+```
+
+It needs about 1.42 GiB in the Hugging Face cache (`~/.cache/huggingface/hub`, configurable with `HF_HOME` or `HF_HUB_CACHE`). The fallback model, Whisper Small (about 460 MiB), is optional and is used only with `--model small`:
 
 ```bash
 uv run --extra mlx hf download mlx-community/whisper-small-mlx \
   --revision 45f3915923c7a79a5a5b5a7d909d39aeb0e5630e config.json weights.npz
 ```
 
-It needs about 460 MiB in the Hugging Face cache (`~/.cache/huggingface/hub`, configurable with `HF_HOME` or `HF_HUB_CACHE`). After this, transcription runs fully offline.
+After this, transcription runs fully offline.
 
 ## 3. Commands
 
@@ -40,9 +47,18 @@ It needs about 460 MiB in the Hugging Face cache (`~/.cache/huggingface/hub`, co
 ### Examples
 
 ```bash
-# Transcribe with the pinned default model
+# Transcribe with the pinned, verified default model (Medium) and the 1024 MiB cache limit
 uv run --locked --extra mlx audio-processor transcribe "../../data/audio/lesson 01.mp3" \
   --output "../../data/transcripts/lesson 01.json"
+
+# Use the fallback model explicitly (it is never chosen automatically)
+uv run --locked --extra mlx audio-processor transcribe lesson.wav -o lesson.json --model small
+
+# Another cache limit, or leave the existing MLX setting unchanged
+uv run --locked --extra mlx audio-processor transcribe lesson.wav -o lesson.json \
+  --mlx-cache-limit-mib 2048
+uv run --locked --extra mlx audio-processor transcribe lesson.wav -o lesson.json \
+  --no-mlx-cache-limit
 
 # Machine-readable summary for automation; progress and errors go to stderr
 uv run --locked --extra mlx audio-processor transcribe lesson.wav -o lesson.json --json --quiet
@@ -62,28 +78,39 @@ uv run --locked audio-processor validate ../../data/transcripts/lesson.json --js
 | `INPUT` | required | Audio file: MP3, WAV, M4A, AAC or FLAC |
 | `--output`, `-o` | required | New `.json` file; its directory must exist |
 | `--backend` | `mlx-whisper` | Transcription backend (currently the only one) |
-| `--model` | `mlx-community/whisper-small-mlx` | Hugging Face repository ID (`owner/name`) in the local cache. Never treated as a path |
-| `--model-revision` | pinned commit for the default model; cached `main` for other repositories | Commit, branch or tag of the repository |
+| `--model` | `medium` | Production alias (`medium`, `small`) at its pinned, verified revision, or a Hugging Face repository ID (`owner/name`) in the local cache. Never treated as a path |
+| `--model-revision` | pinned commit for registered repositories; cached `main` for other repositories | Commit, branch or tag of the repository. Without `--model` it applies to the default model. Not combinable with an alias |
 | `--model-path` | none | Explicit local model directory (contains `config.json` and `weights.safetensors` or `weights.npz`) |
+| `--mlx-cache-limit-mib` | `1024` | MLX buffer-cache limit during inference, 1 to 65536 MiB. The previous limit is restored afterwards |
+| `--no-mlx-cache-limit` | off | Leave the existing MLX cache setting unchanged (not a guarantee of an unlimited cache). Not combinable with `--mlx-cache-limit-mib` |
 | `--transcript-id` | derived from the content (UUID version 5) | Your own UUID; normalized to lowercase |
 | `--quiet`, `-q` | off | Suppress progress and the human-readable summary |
 | `--json` | off | Print a JSON execution summary to stdout |
 
 ## 4. Model selection and revision pinning
 
-| Invocation | Model used |
-| --- | --- |
-| no model options | `mlx-community/whisper-small-mlx` at the pinned commit `45f39159…` |
-| `--model-revision R` | the default repository at revision `R` |
-| `--model owner/name` | `owner/name` at its cached `main`; the transcript records the resolved commit |
-| `--model owner/name --model-revision R` | `owner/name` at `R` |
-| `--model-path DIR` | the local directory `DIR`; recorded as `local:<directory name>` |
+Model revisions and checksums are defined once, in the shared registry (`tools/audio-processor/src/audio_processor/model_registry.py`).
+
+| Invocation | Model used | Integrity |
+| --- | --- | --- |
+| no model options | `mlx-community/whisper-medium-mlx` at the pinned commit `7fc08c4e…` | `verified` |
+| `--model medium` | the same | `verified` |
+| `--model small` | `mlx-community/whisper-small-mlx` at the pinned commit `45f39159…` | `verified` |
+| `--model mlx-community/whisper-medium-mlx` (any registered repository, no revision) | its pinned commit | `verified` |
+| `--model-revision R` | the default repository (Medium) at revision `R` | `verified` only if `R` is the pinned commit |
+| `--model owner/name` | `owner/name` at its cached `main`; the transcript records the resolved commit | `unverified` |
+| `--model owner/name --model-revision R` | `owner/name` at `R` (for a registered repository: `verified` only at its pinned commit) | `unverified` |
+| `--model-path DIR` | the local directory `DIR`; recorded as `local:<directory name>` | `unverified` |
 
 Rules:
 
+- **Verification before loading:** a registered model at its pinned revision is checked by SHA-256 and size before it is loaded. Any missing file, unexpected weights file or mismatch stops the run with exit code 1 (`ModelIntegrityError` or `ModelNotAvailableError`); nothing is loaded and nothing is published.
+- **Aliases versus repositories:** only `medium` and `small` are accepted as aliases. The registry's `large-v3-turbo` and `large-v3` aliases are for benchmarking and are rejected here (exit code 2). Repository IDs are a separate, still-supported route; a custom repository is reported as `unverified`, with a warning on stderr (suppressed by `--quiet`).
+- **Compatibility:** the default changed from Small to Medium. `--model mlx-community/<registered model>` without a revision now uses the pinned commit instead of the cached `main` (pass `--model-revision main` for the old behaviour, reported as `unverified`). `--model-revision R` alone still means "the default repository at `R`"; the default repository is now Medium. Giving Small's pinned commit that way is rejected with a hint to use `--model small`.
+
 - **Two separate modes.** Repository IDs and local paths are never confused. A local directory that happens to have the same name as a repository (for example `./mlx-community/whisper-small-mlx`) is **never** used instead of the cached repository.
 - **Invalid combinations exit with code 2:** `--model-path` together with `--model` or `--model-revision` is rejected, never ignored. So is a `--model` value that is not `owner/name` (for example `/path/to/model` or `./model`).
-- **No silent fallback:** there is no fallback between modes, to another model or to a download.
+- **No silent fallback:** there is no fallback between modes, to another model or to a download. If Medium is missing or fails verification, Small is **not** used instead.
 - **Local directory names** must use ASCII letters, digits, `.`, `_` and `-`, because the name appears in the transcript. Other names are rejected before transcription starts.
 
 ## 5. Exit codes
@@ -92,7 +119,7 @@ Rules:
 | --- | --- | --- |
 | 0 | Success | One JSON summary, `status` `succeeded` (transcribe) or `valid` (validate) |
 | 1 | Processing or validation failure | One JSON summary, `status` `failed` or `invalid`, with `error` |
-| 2 | Invalid arguments (unknown option, incompatible model options, malformed UUID, model ID or revision) | Empty; the usage error is on stderr |
+| 2 | Invalid arguments (unknown option, incompatible model or cache options, unknown or benchmark-only alias, malformed UUID, model ID, revision or cache limit) | Empty; the usage error is on stderr |
 | 130 | Interrupted with Ctrl-C during transcription | One JSON summary, `status` `interrupted`. Temporary files are removed and normally nothing is published. `output` is set only if this run recorded its own publication. If the destination exists without that record, the message says publication was not confirmed (another process may have created the file); verify it with `audio-processor validate` |
 
 An unexpected internal error (a bug) prints a Python traceback and exits with code 1, without a JSON summary.
@@ -111,11 +138,22 @@ Execution summary, version 1:
 | `input`, `output` | string or null | File names only, never directories |
 | `processing_seconds` | number or null | Wall-clock processing time (transcribe) |
 | `transcript` | object or null | `schema_version`, `transcript_id`, `language`, `duration_ms`, `segment_count`, `word_count` |
-| `model` | object or null | `backend`, `model`, `model_revision` |
+| `model` | object or null | `backend`, `model`, `model_revision`, and since Step 3.9.6E.2 the optional `alias`, `integrity`, `mlx_cache_limit_mib` and `mlx_cache_setting` (below) |
 | `timestamps` | object or null | `status`, `warnings`, `normalization_actions_applied` (transcribe) |
 | `error` | object or null | `type` (exception class name) and `message` |
 
-Real example from the end-to-end validation:
+Optional `model` fields (added without changing `summary_version` 1; existing fields are unchanged, and consumers should ignore fields they do not know):
+
+| Field | Values |
+| --- | --- |
+| `alias` | `"medium"`, `"small"` (the registered model that was selected), or null for custom models |
+| `integrity` | `"verified"` (checksums matched before loading), `"unverified"` (custom repository, revision or local path), `"pending"` (registered model not verified because the run stopped first, for example because it is not downloaded), `"failed"` (checksum or file mismatch) |
+| `mlx_cache_limit_mib` | The cache limit in MiB, or null when the MLX setting was left unchanged |
+| `mlx_cache_setting` | `"limited"` or `"unchanged"` |
+
+All four are null if a backend does not report provenance.
+
+Real example from the end-to-end validation (Step 3.6A, recorded with the earlier Small default, before the optional fields existed):
 
 ```json
 {"command": "transcribe", "error": null, "input": "sample.wav", "model": {"backend": "mlx-whisper", "model": "mlx-community/whisper-small-mlx", "model_revision": "45f3915923c7a79a5a5b5a7d909d39aeb0e5630e"}, "output": "sample.json", "processing_seconds": 19.599, "status": "succeeded", "summary_version": 1, "timestamps": {"normalization_actions_applied": 1, "status": "valid", "warnings": 0}, "transcript": {"duration_ms": 59536, "language": "da", "schema_version": "1.0.0", "segment_count": 8, "transcript_id": "2deb9787-1339-568e-9343-dcc21a2f5778", "word_count": 123}}
@@ -136,7 +174,8 @@ The summary never contains transcript text, directory paths or credentials. The 
 ## 8. Offline inference and privacy
 
 - **Local only:** transcription is local. Audio, transcripts and metadata are never uploaded, and no paid APIs are used.
-- **Offline model loading:** models are resolved from the local cache only; the backend makes no network requests (verified with all connections blocked). `HF_HUB_OFFLINE=1` may be set as extra protection.
+- **Offline model loading:** models are resolved from the local cache only; the backend makes no network requests (verified with all connections blocked). `HF_HUB_OFFLINE=1` may be set as extra protection. Integrity verification reads local files only.
+- **Diagnostics:** logs and summaries name models by repository and revision (or `local:<directory name>`); they never contain local paths or transcript text.
 - **Original audio:** it is only read.
 
 ## 9. Troubleshooting
@@ -144,7 +183,13 @@ The summary never contains transcript text, directory paths or credentials. The 
 | Symptom (stderr) | Exit | Fix |
 | --- | --- | --- |
 | `Invalid value for --model-path: cannot be combined with --model or --model-revision` | 2 | Choose either repository mode or `--model-path` |
-| `Invalid value for --model: ... is not a Hugging Face repository ID of the form 'owner/name'` | 2 | For a local directory, use `--model-path` |
+| `Invalid value for --model: ... is not a Hugging Face repository ID of the form 'owner/name'` | 2 | For a local directory, use `--model-path`; for a production model, use `medium` or `small` |
+| `Invalid value for --model: Model alias '...' is reserved for benchmarking` | 2 | Use `medium` or `small`, or the repository ID (reported as unverified) |
+| `Invalid value for --model-revision: The model alias '...' selects a pinned revision` | 2 | Drop `--model-revision`, or use the repository ID with the revision |
+| `Invalid value for --model-revision: Revision ... is the pinned revision of ...` | 2 | Select that model explicitly, for example `--model small` |
+| `Invalid value for --no-mlx-cache-limit: cannot be combined with --mlx-cache-limit-mib` / `Invalid value for '--mlx-cache-limit-mib'` | 2 | Use one cache option, with a whole number from 1 to 65536 |
+| `ModelIntegrityError: ... Refusing to load it` / `has N bytes, expected M` / `has an unexpected weights.safetensors` | 1 | The cached model is corrupted or was replaced. Delete it and download the pinned files again (section 2). Nothing was loaded |
+| `Could not apply the MLX cache limit` / `does not provide set_cache_limit` | 1 | Reinstall with `uv sync --locked --extra mlx`; `--no-mlx-cache-limit` skips the setting |
 | `Invalid value for --transcript-id: must be a UUID` | 2 | Pass a UUID such as `7c9e6679-7425-40de-944b-e07fc1f90ae7` |
 | `Invalid value for --model-revision: Invalid model revision ...` | 2 | Use a commit hash, branch or tag (letters, digits, `.`, `_`, `/`, `-`) |
 | `MLX Whisper requires macOS on Apple Silicon` | 1 | Run on an Apple Silicon Mac with a native arm64 Python |
@@ -162,7 +207,7 @@ For audio errors (unsupported format, corrupted audio, FFmpeg missing), see the 
 
 ## 10. Measured behaviour (Step 3.6A, real CLI)
 
-The actual `audio-processor` command was run on the 59.5 s reference sample, with the pinned model, on an Apple M3:
+The actual `audio-processor` command was run on the 59.5 s reference sample, with the pinned model of that time (Whisper Small, the default before Step 3.9.6E.2), on an Apple M3:
 
 | Run | Processing time | Note |
 | --- | --- | --- |
@@ -177,5 +222,7 @@ Both runs produced byte-identical transcripts (8 segments, 123 words, the same `
 - **Danish only:** only Danish transcription; translation is not implemented.
 - **One backend:** MLX Whisper, on Apple Silicon only.
 - **Whole-file processing:** each recording is transcribed in one piece and held in memory.
+- **Process-global MLX cache limit:** transcriptions in one process are serialized, but unrelated MLX code running in the same process is not coordinated with the limit.
+- **No memory or swap guard:** memory pressure and swap are not monitored during transcription yet.
 - **No progress percentage:** long recordings show no progress indication.
 - **No JSON on argument errors:** exit-code-2 errors print no JSON (the arguments are rejected before the command runs).

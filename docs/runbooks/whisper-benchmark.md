@@ -227,7 +227,7 @@ Before loading, the worker checks the snapshot directory for the pinned revision
 
 Verifying Whisper Small takes about 0.2 s with a warm file cache.
 
-**Scope:** this applies to benchmark workers only. The production `audio-processor transcribe` path is unchanged and still does not re-hash weights at load time, so finding M3 remains **open for production** ([Transcription engine, section 9](../architecture/transcription-engine.md#9-step-33c-review-findings)). Hashing and loading are separate file reads, so a file changed between the two would not be detected; this is acceptable for a local benchmark but not a complete production control.
+**Scope:** the registry and `verify_model` now live in `src/audio_processor/model_registry.py` (re-exported by `benchmark/integrity.py`). Since Step 3.9.6E.2, production `audio-processor transcribe` also verifies registered pinned models (`medium`, `small`) before loading them; see the [audio-processor README](../../tools/audio-processor/README.md#model-configuration). Hashing and loading are separate file reads in both paths, so a file changed between the two would not be detected.
 
 ## 9. MLX cache-limit experiment (M4)
 

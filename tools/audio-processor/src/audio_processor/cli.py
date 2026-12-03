@@ -32,10 +32,12 @@ from audio_processor.errors import (
     InputFileError,
 )
 from audio_processor.mlx_backend import (
-    DEFAULT_MODEL_REPO,
-    DEFAULT_MODEL_REVISION,
+    DEFAULT_MLX_CACHE_LIMIT_MIB,
+    MAX_MLX_CACHE_LIMIT_MIB,
     MlxWhisperBackend,
+    ModelProvenance,
 )
+from audio_processor.model_registry import DEFAULT_MODEL_ALIAS, production_aliases
 from audio_processor.models import AudioMetadata
 from audio_processor.pipeline import transcribe_to_file
 from audio_processor.preprocessing import SUPPORTED_EXTENSIONS, preprocess_audio, probe_audio
@@ -163,7 +165,9 @@ _OPTION_FOR_PARAMETER = {
     "model": "--model",
     "revision": "--model-revision",
     "model_path": "--model-path",
+    "mlx_cache_limit_mib": "--mlx-cache-limit-mib",
 }
+_ALIASES = ", ".join(production_aliases())
 
 
 class Backend(StrEnum):
@@ -173,15 +177,25 @@ class Backend(StrEnum):
 
 
 def create_backend(
-    backend: Backend, *, model: str | None, revision: str | None, model_path: Path | None
+    backend: Backend,
+    *,
+    model: str | None,
+    revision: str | None,
+    model_path: Path | None,
+    mlx_cache_limit_mib: int | None = DEFAULT_MLX_CACHE_LIMIT_MIB,
 ) -> TranscriptionBackend:
     """Construct the selected backend (no imports, model loading or downloads happen here).
 
     Raises:
-        BackendConfigurationError: Incompatible or malformed model options.
+        BackendConfigurationError: Incompatible or malformed model or cache options.
     """
     if backend is Backend.MLX_WHISPER:
-        return MlxWhisperBackend(model, revision=revision, model_path=model_path)
+        return MlxWhisperBackend(
+            model,
+            revision=revision,
+            model_path=model_path,
+            mlx_cache_limit_mib=mlx_cache_limit_mib,
+        )
     raise BackendConfigurationError(f"Unsupported backend: {backend}")  # pragma: no cover
 
 
@@ -197,11 +211,18 @@ class _TranscriptSummary(BaseModel):
 
 
 class _ModelSummary(BaseModel):
+    """Model fields of the summary. The last four are optional additions to version 1; they
+    are ``null`` for backends that do not report provenance."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     backend: str
     model: str
     model_revision: str | None
+    alias: str | None = None
+    integrity: Literal["pending", "verified", "unverified", "failed"] | None = None
+    mlx_cache_limit_mib: int | None = None
+    mlx_cache_setting: Literal["limited", "unchanged"] | None = None
 
 
 class _TimestampSummary(BaseModel):
@@ -249,7 +270,28 @@ def _transcript_summary(transcript: PublicTranscript) -> _TranscriptSummary:
 
 def _model_summary(backend: TranscriptionBackend) -> _ModelSummary:
     model, revision = split_model_id(backend.model_id)
-    return _ModelSummary(backend=backend.name, model=model, model_revision=revision)
+    return _ModelSummary(
+        backend=backend.name, model=model, model_revision=revision, **_provenance_fields(backend)
+    )
+
+
+def _provenance(backend: TranscriptionBackend) -> ModelProvenance | None:
+    # Provenance is optional and not part of the TranscriptionBackend protocol.
+    provenance = getattr(backend, "provenance", None)
+    return provenance if isinstance(provenance, ModelProvenance) else None
+
+
+def _provenance_fields(backend: TranscriptionBackend) -> dict[str, Any]:
+    provenance = _provenance(backend)
+    if provenance is None:
+        return {}
+    limit = provenance.mlx_cache_limit_mib
+    return {
+        "alias": provenance.alias,
+        "integrity": provenance.integrity,
+        "mlx_cache_limit_mib": limit,
+        "mlx_cache_setting": "unchanged" if limit is None else "limited",
+    }
 
 
 def _error_summary(error: BaseException, message: str) -> _ErrorSummary:
@@ -264,6 +306,13 @@ def _emit_json(summary: CommandSummary) -> None:
 def _progress(message: str, *, quiet: bool) -> None:
     if not quiet:
         typer.echo(message, err=True)
+
+
+def _cache_limit(limit_mib: int | None, *, unchanged: bool) -> int | None:
+    """``None`` (leave MLX unchanged) for --no-mlx-cache-limit, else the limit or default."""
+    if unchanged:
+        return None
+    return DEFAULT_MLX_CACHE_LIMIT_MIB if limit_mib is None else limit_mib
 
 
 def _validate_transcript_id(value: str | None) -> str | None:
@@ -299,9 +348,11 @@ def transcribe_command(
         str | None,
         typer.Option(
             "--model",
-            metavar="REPO_ID",
-            help=f"Hugging Face repository ID (owner/name) in the local cache. "
-            f"Default: {DEFAULT_MODEL_REPO}. Never a path; see --model-path.",
+            metavar="MODEL",
+            help=f"Production model alias ({_ALIASES}; default: {DEFAULT_MODEL_ALIAS}) at its "
+            "pinned, SHA-256-verified revision, or a Hugging Face repository ID (owner/name) "
+            "in the local cache. Custom repositories are reported as unverified. Never a "
+            "path; see --model-path.",
         ),
     ] = None,
     model_revision: Annotated[
@@ -309,8 +360,9 @@ def transcribe_command(
         typer.Option(
             "--model-revision",
             metavar="REVISION",
-            help=f"Repository revision (commit, branch or tag). Default for the default model: "
-            f"{DEFAULT_MODEL_REVISION[:12]}…; for other models: the cached main.",
+            help="Repository revision (commit, branch or tag). Default: the pinned revision "
+            "for registered repositories, the cached main for other repositories. Without "
+            "--model it applies to the default model. Not combinable with an alias.",
         ),
     ] = None,
     model_path: Annotated[
@@ -322,6 +374,26 @@ def transcribe_command(
             "--model-revision.",
         ),
     ] = None,
+    mlx_cache_limit_mib: Annotated[
+        int | None,
+        typer.Option(
+            "--mlx-cache-limit-mib",
+            metavar="MIB",
+            min=1,
+            max=MAX_MLX_CACHE_LIMIT_MIB,
+            help=f"MLX buffer-cache limit during inference, in MiB "
+            f"(default: {DEFAULT_MLX_CACHE_LIMIT_MIB}). The previous limit is restored "
+            "afterwards.",
+        ),
+    ] = None,
+    no_mlx_cache_limit: Annotated[
+        bool,
+        typer.Option(
+            "--no-mlx-cache-limit",
+            help="Leave the existing MLX cache setting unchanged (this does not guarantee an "
+            "unlimited cache). Cannot be combined with --mlx-cache-limit-mib.",
+        ),
+    ] = False,
     transcript_id: Annotated[
         str | None,
         typer.Option(
@@ -347,16 +419,31 @@ def transcribe_command(
         raise typer.BadParameter(
             "cannot be combined with --model or --model-revision", param_hint="--model-path"
         )
+    if no_mlx_cache_limit and mlx_cache_limit_mib is not None:
+        raise typer.BadParameter(
+            "cannot be combined with --mlx-cache-limit-mib", param_hint="--no-mlx-cache-limit"
+        )
     canonical_id = _validate_transcript_id(transcript_id)
     try:
         engine = create_backend(
-            backend, model=model, revision=model_revision, model_path=model_path
+            backend,
+            model=model,
+            revision=model_revision,
+            model_path=model_path,
+            mlx_cache_limit_mib=_cache_limit(mlx_cache_limit_mib, unchanged=no_mlx_cache_limit),
         )
     except BackendConfigurationError as error:
         option = _OPTION_FOR_PARAMETER.get(error.parameter or "", "--model")
         raise typer.BadParameter(str(error), param_hint=option) from error
 
     _progress(f"Transcribing {input_path.name} with {engine.model_id} ...", quiet=quiet)
+    provenance = _provenance(engine)
+    if provenance is not None and provenance.integrity == "unverified":
+        _progress(
+            f"Warning: model integrity is not verified ({provenance.integrity_basis}): no "
+            "trusted checksums are registered for this model.",
+            quiet=quiet,
+        )
     started = time.perf_counter()
     base: dict[str, Any] = {"command": "transcribe", "input": input_path.name}
     published: list[bool] = []  # set only by this run's own successful publication
@@ -394,7 +481,9 @@ def transcribe_command(
         raise typer.Exit(code=EXIT_INTERRUPTED) from error
 
     transcript_summary = _transcript_summary(outcome.transcript)
-    model_summary = _ModelSummary(**outcome.transcript.transcription.model_dump())
+    model_summary = _ModelSummary(
+        **outcome.transcript.transcription.model_dump(), **_provenance_fields(engine)
+    )
     timestamp_summary = _TimestampSummary(
         status=outcome.timestamp_status.value,
         warnings=outcome.timestamp_warnings,
@@ -422,6 +511,7 @@ def transcribe_command(
                     f"({timestamp_summary.normalization_actions_applied} boundary "
                     f"adjustment(s), {timestamp_summary.warnings} warning(s))",
                     f"  Model:            {_describe_model(model_summary)}",
+                    *_provenance_lines(model_summary),
                     f"  Processing time:  {outcome.processing_seconds:.2f} s",
                     PROBABILITY_NOTE,
                 ]
@@ -441,6 +531,18 @@ def _summary_lines(transcript: _TranscriptSummary) -> list[str]:
 def _describe_model(model: _ModelSummary) -> str:
     revision = f" @ {model.model_revision[:12]}" if model.model_revision else ""
     return f"{model.backend}, {model.model}{revision}"
+
+
+def _provenance_lines(model: _ModelSummary) -> list[str]:
+    if model.integrity is None:
+        return []
+    alias = f" ({model.alias})" if model.alias else ""
+    cache = (
+        "unchanged (existing MLX setting)"
+        if model.mlx_cache_limit_mib is None
+        else f"{model.mlx_cache_limit_mib} MiB"
+    )
+    return [f"  Model integrity:  {model.integrity}{alias}", f"  MLX cache limit:  {cache}"]
 
 
 def _report_failure(

@@ -18,8 +18,9 @@
    evidence: the verified model and the runs it finished. Network attempts in a snapshot
    cover only the time before it was written.
 
-An MLX buffer-cache limit is applied only when the job asks for it, inside this process;
-production code never changes MLX settings.
+An MLX buffer-cache limit is applied only when the job asks for it, inside this process. The
+production backend is created with ``mlx_cache_limit_mib=None`` here, so its default limit
+never changes benchmark measurements.
 """
 
 import hashlib
@@ -216,7 +217,9 @@ def mlx_backend_factory(model_dir: Path) -> BackendBundle:
     """The production MLX backend on a verified local model directory."""
     from audio_processor.mlx_backend import MlxWhisperBackend
 
-    backend = MlxWhisperBackend(model_path=model_dir)
+    # The worker verified the files itself and controls the MLX cache limit (only when the
+    # job asks for it), so the backend must leave the MLX setting unchanged.
+    backend = MlxWhisperBackend(model_path=model_dir, mlx_cache_limit_mib=None)
     backend.prepare()  # imports mlx_whisper, so mlx.core is importable afterwards
     return BackendBundle(backend, MlxMemoryReader(importlib.import_module("mlx.core")))
 

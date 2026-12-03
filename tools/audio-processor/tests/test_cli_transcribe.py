@@ -10,6 +10,7 @@ import os
 import sys
 import uuid
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -21,6 +22,7 @@ from audio_processor.mlx_backend import (
     DEFAULT_MODEL_REPO,
     DEFAULT_MODEL_REVISION,
     MlxWhisperBackend,
+    ModelProvenance,
 )
 from audio_processor.public_transcript import loads
 from audio_processor.transcript import BackendTranscription
@@ -93,6 +95,9 @@ def test_transcribe_help_documents_options() -> None:
         "--quiet",
         "--json",
         "mlx-whisper",
+        "--mlx-cache-limit-mib",
+        "--no-mlx-cache-limit",
+        "small, medium; default: medium",
     ):
         assert option in result.stdout
 
@@ -107,6 +112,14 @@ def test_transcribe_help_documents_options() -> None:
         (["--model", "./owner/name"], "not a Hugging Face repository ID"),
         (["--model-revision", "bad revision"], "Invalid value for --model-revision"),
         (["--backend", "whisper-cpp"], "--backend"),
+        (["--model", "large-v3"], "reserved for benchmarking"),
+        (["--model", "tiny"], "'tiny' is not a Hugging Face repository ID"),
+        (["--model", "medium", "--model-revision", "main"], "--model-revision"),
+        (["--model-revision", "45f3915923c7a79a5a5b5a7d909d39aeb0e5630e"], "--model small"),
+        (["--mlx-cache-limit-mib", "0"], "--mlx-cache-limit-mib"),
+        (["--mlx-cache-limit-mib", "65537"], "--mlx-cache-limit-mib"),
+        (["--mlx-cache-limit-mib", "lots"], "--mlx-cache-limit-mib"),
+        (["--mlx-cache-limit-mib", "512", "--no-mlx-cache-limit"], "--no-mlx-cache-limit"),
     ],
     ids=[
         "path+model",
@@ -116,6 +129,14 @@ def test_transcribe_help_documents_options() -> None:
         "relative-path-model",
         "bad-revision",
         "unknown-backend",
+        "benchmark-only-alias",
+        "unknown-alias",
+        "alias+revision",
+        "fallback-pin-without-model",
+        "cache-zero",
+        "cache-too-large",
+        "cache-not-a-number",
+        "cache-conflict",
     ],
 )
 def test_invalid_arguments_exit_2_without_stdout(
@@ -158,17 +179,44 @@ def test_model_options_are_passed_to_backend_factory(
             "model": "someone/whisper-da",
             "revision": "v2",
             "model_path": None,
+            "mlx_cache_limit_mib": 1024,
         }
     ]
 
 
-def test_default_backend_is_pinned_mlx_whisper_small() -> None:
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        ([], {"model": None, "revision": None, "mlx_cache_limit_mib": 1024}),
+        (["--model", "small"], {"model": "small", "revision": None, "mlx_cache_limit_mib": 1024}),
+        (["--mlx-cache-limit-mib", "2048"], {"model": None, "mlx_cache_limit_mib": 2048}),
+        (["--no-mlx-cache-limit"], {"model": None, "mlx_cache_limit_mib": None}),
+        (
+            ["--model-path", "models/x", "--no-mlx-cache-limit"],
+            {"model": None, "model_path": Path("models/x"), "mlx_cache_limit_mib": None},
+        ),
+    ],
+    ids=["defaults", "fallback-alias", "cache-limit", "cache-unchanged", "local-path"],
+)
+def test_selection_and_cache_options_are_passed_to_backend_factory(
+    fake_backend: FakeBackend, tmp_path: Path, args: list[str], expected: dict[str, Any]
+) -> None:
+    invoke("transcribe", str(tmp_path / "missing.wav"), "-o", str(tmp_path / "o.json"), *args)
+
+    [call] = fake_backend.creation_calls  # type: ignore[attr-defined]
+    assert {key: call[key] for key in expected} == expected
+
+
+def test_default_backend_is_pinned_mlx_whisper_medium() -> None:
     backend = cli.create_backend(
         cli.Backend.MLX_WHISPER, model=None, revision=None, model_path=None
     )
 
     assert isinstance(backend, MlxWhisperBackend)
     assert backend.model_id == f"{DEFAULT_MODEL_REPO}@{DEFAULT_MODEL_REVISION}"
+    assert DEFAULT_MODEL_REPO == "mlx-community/whisper-medium-mlx"
+    assert backend.provenance.alias == "medium"
+    assert backend.provenance.mlx_cache_limit_mib == 1024
 
 
 # --- Successful transcription (mocked backend) ----------------------------------------------
@@ -214,7 +262,17 @@ def test_json_mode_prints_exactly_one_summary_document(
     assert summary["transcript"]["segment_count"] == 2
     assert summary["transcript"]["word_count"] == 3
     assert summary["transcript"]["schema_version"] == "1.0.0"
-    assert summary["model"] == {"backend": "fake", "model": "fake/model", "model_revision": "test"}
+    # Version 1 fields are unchanged; the provenance fields are optional additions that
+    # are null for a backend without provenance.
+    assert summary["model"] == {
+        "backend": "fake",
+        "model": "fake/model",
+        "model_revision": "test",
+        "alias": None,
+        "integrity": None,
+        "mlx_cache_limit_mib": None,
+        "mlx_cache_setting": None,
+    }
     assert summary["timestamps"] == {
         "status": "valid",
         "warnings": 0,
@@ -571,7 +629,7 @@ def test_unsupported_platform_is_reported(monkeypatch: pytest.MonkeyPatch, tmp_p
 def test_missing_model_guidance_names_exact_download(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from tests.test_mlx_backend import FakeHub, FakeMlxWhisper, fake_numpy
+    from tests.mlx_support import FakeHub, FakeMlxWhisper, fake_numpy
 
     monkeypatch.setattr("platform.system", lambda: "Darwin")
     monkeypatch.setattr("platform.machine", lambda: "arm64")
@@ -594,4 +652,201 @@ def test_missing_model_guidance_names_exact_download(
         "backend": "mlx-whisper",
         "model": DEFAULT_MODEL_REPO,
         "model_revision": DEFAULT_MODEL_REVISION,
+        "alias": "medium",
+        "integrity": "pending",  # never verified: the model is not in the cache
+        "mlx_cache_limit_mib": 1024,
+        "mlx_cache_setting": "limited",
     }
+
+
+# --- Model provenance in summaries and end-to-end runs with synthetic registered models ---
+
+
+class ProvenanceBackend(FakeBackend):
+    """A fake backend that reports provenance like the MLX backend."""
+
+    def __init__(self, provenance: ModelProvenance) -> None:
+        super().__init__()
+        self.provenance = provenance
+
+
+def _provenance(**changes: Any) -> ModelProvenance:
+    values: dict[str, Any] = {
+        "alias": "medium",
+        "integrity": "verified",
+        "integrity_basis": "registered-pin",
+        "verification_seconds": 0.5,
+        "mlx_cache_limit_mib": 1024,
+    }
+    return ModelProvenance(**{**values, **changes})
+
+
+@requires_ffmpeg
+def test_summary_reports_alias_integrity_and_cache_configuration(
+    monkeypatch: pytest.MonkeyPatch, audio: Path, tmp_path: Path
+) -> None:
+    backend = ProvenanceBackend(_provenance())
+    monkeypatch.setattr(cli, "create_backend", lambda *args, **kwargs: backend)
+
+    json_result = invoke("transcribe", str(audio), "-o", str(tmp_path / "a.json"), "--json")
+    human = invoke("transcribe", str(audio), "-o", str(tmp_path / "b.json"))
+
+    summary = json_result.summary()
+    assert summary["summary_version"] == 1
+    assert summary["model"] == {
+        "backend": "fake",
+        "model": "fake/model",
+        "model_revision": "test",
+        "alias": "medium",
+        "integrity": "verified",
+        "mlx_cache_limit_mib": 1024,
+        "mlx_cache_setting": "limited",
+    }
+    assert "Model integrity:  verified (medium)" in human.stdout
+    assert "MLX cache limit:  1024 MiB" in human.stdout
+    assert "Warning" not in human.stderr
+
+
+@requires_ffmpeg
+def test_unverified_model_and_unchanged_cache_are_reported(
+    monkeypatch: pytest.MonkeyPatch, audio: Path, tmp_path: Path
+) -> None:
+    backend = ProvenanceBackend(
+        _provenance(
+            alias=None,
+            integrity="unverified",
+            integrity_basis="custom-repository",
+            verification_seconds=None,
+            mlx_cache_limit_mib=None,
+        )
+    )
+    monkeypatch.setattr(cli, "create_backend", lambda *args, **kwargs: backend)
+
+    json_result = invoke("transcribe", str(audio), "-o", str(tmp_path / "a.json"), "--json")
+    human = invoke("transcribe", str(audio), "-o", str(tmp_path / "b.json"))
+    quiet = invoke("transcribe", str(audio), "-o", str(tmp_path / "c.json"), "--json", "-q")
+
+    model = json_result.summary()["model"]
+    assert (model["integrity"], model["alias"]) == ("unverified", None)
+    assert (model["mlx_cache_limit_mib"], model["mlx_cache_setting"]) == (None, "unchanged")
+    assert "Warning: model integrity is not verified (custom-repository)" in human.stderr
+    assert "Model integrity:  unverified" in human.stdout
+    assert "MLX cache limit:  unchanged (existing MLX setting)" in human.stdout
+    assert quiet.stderr == ""  # quiet mode suppresses the warning; JSON still reports it
+    assert quiet.summary()["model"]["integrity"] == "unverified"
+
+
+@pytest.fixture
+def synthetic_mlx(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Any, Any, Any]:
+    """The real MLX backend on synthetic registered models with fake MLX modules."""
+    from audio_processor import model_registry
+    from tests.mlx_support import (
+        FakeMlxCore,
+        FakeMlxWhisper,
+        RegistryHub,
+        SyntheticRegistry,
+        fake_numpy,
+    )
+
+    registry = SyntheticRegistry(tmp_path / "hub")
+    monkeypatch.setattr(model_registry, "TRUSTED_MODELS", tuple(registry.models))
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr("platform.machine", lambda: "arm64")
+    whisper, core = FakeMlxWhisper(), FakeMlxCore()
+    package = ModuleType("mlx")
+    package.core = core  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "mlx_whisper", whisper)
+    monkeypatch.setitem(sys.modules, "numpy", fake_numpy())
+    monkeypatch.setitem(sys.modules, "mlx", package)
+    monkeypatch.setitem(sys.modules, "mlx.core", core)
+    hub = RegistryHub(registry.cache_dir)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    return registry, whisper, core
+
+
+@requires_ffmpeg
+@pytest.mark.security
+def test_verified_default_model_publishes_a_v1_transcript(
+    synthetic_mlx: tuple[Any, Any, Any], audio: Path, tmp_path: Path
+) -> None:
+    registry, whisper, core = synthetic_mlx
+    output = tmp_path / "out" / "t.json"
+    output.parent.mkdir()
+    original = sha256(audio)
+
+    result = invoke("transcribe", str(audio), "-o", str(output), "--json")
+
+    assert result.exit_code == 0, result.stderr
+    summary = result.summary()
+    assert summary["model"] == {
+        "backend": "mlx-whisper",
+        "model": registry.medium.repo,
+        "model_revision": registry.medium.revision,
+        "alias": "medium",
+        "integrity": "verified",
+        "mlx_cache_limit_mib": 1024,
+        "mlx_cache_setting": "limited",
+    }
+    document = json.loads(output.read_text())
+    assert VALIDATOR.is_valid(document)  # public transcript v1 schema unchanged
+    assert document["transcription"] == {
+        "backend": "mlx-whisper",
+        "model": registry.medium.repo,
+        "model_revision": registry.medium.revision,
+    }
+    assert len(whisper.calls) == 1
+    from tests.mlx_support import INITIAL_MLX_CACHE_LIMIT
+
+    assert core.calls == [1024 * 1024 * 1024, INITIAL_MLX_CACHE_LIMIT]  # applied, restored
+    assert core.limit == INITIAL_MLX_CACHE_LIMIT
+    assert sha256(audio) == original
+    assert leftovers(output.parent) == []
+    assert str(tmp_path) not in result.stdout + result.stderr
+
+
+@requires_ffmpeg
+@pytest.mark.security
+def test_integrity_failure_publishes_nothing_and_does_not_fall_back(
+    synthetic_mlx: tuple[Any, Any, Any], audio: Path, tmp_path: Path
+) -> None:
+    registry, whisper, core = synthetic_mlx
+    weights = registry.snapshot(registry.medium) / "weights.npz"
+    data = weights.read_bytes()
+    weights.resolve().write_bytes(bytes([data[0] ^ 1]) + data[1:])
+    output = tmp_path / "out" / "t.json"
+    output.parent.mkdir()
+
+    result = invoke("transcribe", str(audio), "-o", str(output), "--json")
+
+    assert result.exit_code == 1
+    summary = result.summary()
+    assert summary["status"] == "failed"
+    assert summary["error"]["type"] == "ModelIntegrityError"
+    assert summary["model"]["integrity"] == "failed"
+    assert summary["model"]["alias"] == "medium"
+    assert whisper.calls == []
+    assert core.calls == []
+    assert not output.exists()
+    assert leftovers(output.parent) == []
+    assert str(tmp_path) not in result.stdout + result.stderr
+
+
+@requires_ffmpeg
+def test_explicit_fallback_is_verified_and_reported(
+    synthetic_mlx: tuple[Any, Any, Any], audio: Path, tmp_path: Path
+) -> None:
+    registry, whisper, _ = synthetic_mlx
+
+    result = invoke(
+        "transcribe", str(audio), "-o", str(tmp_path / "t.json"), "--json", "--model", "small"
+    )
+    [(_, kwargs)] = whisper.calls
+    assert kwargs["path_or_hf_repo"] == str(registry.snapshot(registry.small))
+
+    assert result.exit_code == 0, result.stderr
+    model = result.summary()["model"]
+    assert (model["model"], model["alias"], model["integrity"]) == (
+        registry.small.repo,
+        "small",
+        "verified",
+    )

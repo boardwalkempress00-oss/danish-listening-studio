@@ -35,11 +35,11 @@ def test_registry_pins_immutable_revisions_with_full_hashes() -> None:
     assert len({model.model_id for model in TRUSTED_MODELS}) == len(TRUSTED_MODELS)
 
 
-def test_registry_small_matches_the_production_default_pin() -> None:
-    small = find_trusted_model("small")
+def test_registry_medium_matches_the_production_default_pin() -> None:
+    medium = find_trusted_model("medium")
 
-    assert (small.repo, small.revision) == (DEFAULT_MODEL_REPO, DEFAULT_MODEL_REVISION)
-    assert small.weights.name == "weights.npz"
+    assert (medium.repo, medium.revision) == (DEFAULT_MODEL_REPO, DEFAULT_MODEL_REVISION)
+    assert medium.weights.name == "weights.npz"
 
 
 def test_models_are_found_by_alias_or_pinned_id() -> None:

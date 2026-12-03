@@ -9,30 +9,27 @@ Modules:
 
 - :mod:`.metrics`: values labelled *measured*, *estimated* or *unavailable*.
 - :mod:`.text_metrics`: deterministic Danish text normalization, WER and CER.
-- :mod:`.integrity`: trusted SHA-256 hashes of pinned model revisions; fail-closed checks.
+- :mod:`.integrity`: re-exports the shared registry of pinned, hash-verified models
+  (:mod:`audio_processor.model_registry`).
 - :mod:`.system`: macOS memory pressure, swap, disk and environment probes.
 - :mod:`.report`: the JSON report schema.
 - :mod:`.worker`: the isolated, offline worker process that loads a model and transcribes.
 - :mod:`.runner`: preflight checks, sequential orchestration, monitoring and termination.
 - :mod:`.cli`: ``python -m audio_processor.benchmark``.
 
-Nothing here downloads models, calls paid APIs or uses cloud resources, and production
-behaviour (including MLX memory settings) is unchanged.
+Nothing here downloads models, calls paid APIs or uses cloud resources. The harness does not
+change production behaviour; its worker controls MLX cache settings itself (see :mod:`.worker`).
 """
 
-from audio_processor.errors import AudioProcessingError
+from audio_processor.errors import (
+    AudioProcessingError,
+    ModelIntegrityError,
+    UntrustedModelError,
+)
 
 
 class BenchmarkError(AudioProcessingError):
     """Base class for benchmark harness errors."""
-
-
-class ModelIntegrityError(BenchmarkError):
-    """Model files do not match the trusted hashes or metadata of the pinned revision."""
-
-
-class UntrustedModelError(BenchmarkError):
-    """The requested model revision has no trusted hashes in the registry."""
 
 
 class PreflightError(BenchmarkError):

@@ -37,6 +37,7 @@ from tests.benchmark_support import (
     make_snapshot,
 )
 from tests.conftest import AudioFactory
+from tests.mlx_support import INITIAL_MLX_CACHE_LIMIT, FakeMlxCore, FakeMlxWhisper, write_wav
 
 
 def make_job(tmp_path: Path, audio: Path, **changes: object) -> WorkerJob:
@@ -177,6 +178,22 @@ def test_mlx_factory_uses_the_production_backend_on_the_verified_directory(
     assert isinstance(bundle.backend, mlx_backend.MlxWhisperBackend)
     assert bundle.backend.model_id == "local:" + model.revision
     assert isinstance(bundle.memory, MlxMemoryReader)
+    # The production default cache limit must not apply inside the benchmark worker.
+    assert bundle.backend.provenance.mlx_cache_limit_mib is None
+
+
+def test_mlx_factory_backend_never_changes_the_mlx_cache_limit(
+    tmp_path: Path, fake_mlx: FakeMlxWhisper, fake_core: FakeMlxCore
+) -> None:
+    """Benchmark behaviour is unchanged: only the job's experiment option sets a limit."""
+    model = make_snapshot(tmp_path)
+    bundle = worker.mlx_backend_factory(snapshot_dir(tmp_path, model))
+
+    bundle.backend.transcribe(write_wav(tmp_path / "a.wav"), TranscriptionOptions())
+
+    assert len(fake_mlx.calls) == 1
+    assert fake_core.calls == []
+    assert fake_core.limit == INITIAL_MLX_CACHE_LIMIT
 
 
 def test_factory_references_must_be_callable() -> None:

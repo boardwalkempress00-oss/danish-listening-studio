@@ -38,6 +38,18 @@ function setup(contents, { fileMode = 0o600, dirMode = 0o700 } = {}) {
 `,
   );
   chmodSync(fake, 0o755);
+  const gh = join(bin, "gh");
+  writeFileSync(
+    gh,
+    `#!/usr/bin/env bash
+input="$(cat)"
+{
+  echo "gh $*"
+  [[ "\${input}" == "deploy-${SECRET}" ]] && echo "stdin=intact"
+} > "${root}/gh-calls"
+`,
+  );
+  chmodSync(gh, 0o755);
   return { root, file, bin };
 }
 
@@ -105,4 +117,23 @@ test("refuses unsafe or incomplete credential files", () => {
   }
   const bad = setup(complete());
   assert.match(run(bad, ["staging", "plan"]).stderr, /usage/);
+});
+
+test("pushes the deployment token to GitHub on stdin only", () => {
+  const ctx = setup(complete(`DLS_DEPLOY_API_TOKEN=deploy-${SECRET}\n`));
+  const result = run(ctx, ["push-deploy-token", "dev"]);
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(join(ctx.root, "gh-calls"), "utf8");
+  assert.match(calls, /^gh secret set CLOUDFLARE_API_TOKEN --env dev$/m);
+  assert.match(calls, /stdin=intact/);
+  assert.equal(`${result.stdout}${result.stderr}`.includes(SECRET), false);
+  // Terraform never receives the deployment token.
+  assert.equal(run(ctx, ["dev", "plan"]).status, 0);
+  assert.equal(readFileSync(join(ctx.root, "calls"), "utf8").includes("DLS_DEPLOY"), false);
+  const missing = setup(complete());
+  assert.match(
+    run(missing, ["push-deploy-token", "dev"]).stderr,
+    /DLS_DEPLOY_API_TOKEN is missing/,
+  );
+  assert.match(run(missing, ["push-deploy-token", "staging"]).stderr, /usage/);
 });

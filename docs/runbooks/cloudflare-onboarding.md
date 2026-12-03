@@ -14,13 +14,13 @@ Dashboard labels change from time to time. If a label differs, use the nearest e
 | --- | --- | --- | --- |
 | 1 | Cloudflare account, R2 enabled | Owner | Done |
 | 2 | State bucket `dls-terraform-state` (Standard, public access disabled) and an R2 token for it only | Owner | Done |
-| 3 | [Credential file](#credential-file): account ID, S3 endpoint, R2 key ID and secret | Owner | Next |
+| 3 | [Credential file](#credential-file): account ID, S3 endpoint, R2 key ID and secret | Owner | Done. Verified read-only: the token reads only `dls-terraform-state`; the DEV backend is initialized |
 | 4 | [Zero Trust team domain and One-time PIN](#4-zero-trust-team-domain-and-one-time-pin) | Owner | Open |
-| 5 | [Choose the hostnames](#5-hostnames) | Owner | Open |
+| 5 | [Hostnames](#5-hostnames): workers.dev, kept separate from your other domains | Decided | `dls-api-<env>.<subdomain>.workers.dev` |
 | 6 | [Terraform API token `dls-terraform`](#6-terraform-api-token-dls-terraform) into the credential file | Owner | Open |
 | 7 | [Billing and usage notifications](#7-billing-and-usage-notifications) | Owner | Open |
-| 8 | [Deployment token `dls-deploy`](#8-deployment-token-dls-deploy) into GitHub | Owner | Open |
-| 9 | `terraform.tfvars`, `init`, `plan` for DEV; review | Claude, then the owner approves | After 3–6 |
+| 8 | [Deployment token `dls-deploy`](#8-deployment-token-dls-deploy) into the credential file | Owner | Open; Claude copies it to GitHub |
+| 9 | Status check, `terraform.tfvars`, `plan` for DEV; review | Claude, then the owner approves | After 4 and 6 |
 
 ## Credential file
 
@@ -39,11 +39,15 @@ Dashboard labels change from time to time. If a label differs, use the nearest e
 | `AWS_ACCESS_KEY_ID=` | R2 **Access Key ID** | Shown once when the R2 token was created (your password manager) |
 | `AWS_SECRET_ACCESS_KEY=` | R2 **Secret Access Key** | Same |
 | `CLOUDFLARE_API_TOKEN=` | `dls-terraform` API token | Step 6 |
+| `DLS_DEPLOY_API_TOKEN=` | `dls-deploy` API token (never used by Terraform) | Step 8 |
 
-Replace the whole `REPLACE_…` placeholder after `=`, with no spaces or quotes. Save, then check, which prints names only:
+Replace the whole `REPLACE_…` placeholder after `=`, with no spaces or quotes. Claude can then run these checks without seeing any value:
 
 ```sh
-scripts/infra/terraform.sh check
+scripts/infra/terraform.sh check                       # which names are set; permissions; outside Git
+scripts/infra/terraform.sh verify-r2 --other-bucket automation-assets   # read-only R2 access check
+scripts/infra/terraform.sh status                      # read-only account status (needs step 6)
+scripts/infra/terraform.sh push-deploy-token dev       # dls-deploy -> GitHub secret, via stdin
 ```
 
 Edit the file in a terminal editor (`nano ~/.config/danish-listening-studio/cloudflare.env`). An editor with an AI assistant, cloud sync or autosave history could copy the secrets elsewhere. The file is included in Time Machine backups unless you exclude it with `tmutil addexclusion <file>`. Your password manager remains the master copy.
@@ -63,9 +67,12 @@ Tell Claude: the team domain (not secret).
 Each environment needs one hostname, protected by Access:
 
 - **Domain on Cloudflare** (**Websites** lists it): use `dls-dev.<domain>`, `dls-test.<domain>` and a production name. Wrangler creates these custom domains on the first deployment; do not add DNS records for them.
-- **No domain:** **Workers & Pages** shows your `<subdomain>.workers.dev` (choose one if asked). The hostnames are `dls-api-dev.<subdomain>.workers.dev`, `dls-api-test.…` and `dls-api-prod.…`.
+- **workers.dev (chosen):** keeps the app separate from your other domains. **Workers & Pages** shows your `<subdomain>.workers.dev` (choose one if asked; changing it later changes every Worker URL). The hostnames are `dls-api-dev.<subdomain>.workers.dev`, `dls-api-test.…` and `dls-api-prod.…`. `scripts/infra/terraform.sh status` reads the subdomain and writes `terraform.tfvars`.
 
-Tell Claude: the DEV hostname and the email address(es) allowed to sign in (not secret).
+Cloudflare documents a hostname-based Access application on a `workers.dev` hostname, and the Worker receives the `Cf-Access-Jwt-Assertion` header it validates. Two things to know:
+
+- **Browser Integrity Check:** workers.dev always runs it, and it rejects default library User-Agents (error 1010). The uploader and the scripts therefore send a descriptive User-Agent.
+- **If Cloudflare's API refused a workers.dev hostname** for a self-hosted application (one Cloudflare page says domains must belong to a zone), the fallback is Worker-level Access ("Protect this Worker"). The first `terraform apply` shows which applies.
 
 ## 6. Terraform API token `dls-terraform`
 
@@ -73,17 +80,19 @@ Tell Claude: the DEV hostname and the email address(es) allowed to sign in (not 
 2. **Token name:** `dls-terraform`.
 3. **Permissions** (all **Account**):
 
-   | Permission | Level |
-   | --- | --- |
-   | **D1** | **Edit** |
-   | **Workers R2 Storage** | **Edit** |
-   | **Access: Apps and Policies** | **Edit** |
-   | **Access: Service Tokens** | **Edit** |
+   | Permission | Level | Why |
+   | --- | --- | --- |
+   | **D1** | **Edit** | Create `dls-<env>` databases |
+   | **Workers R2 Storage** | **Edit** | Create `dls-<env>-media` buckets |
+   | **Access: Apps and Policies** | **Edit** | Access application and policies |
+   | **Access: Service Tokens** | **Edit** | Uploader and monitor tokens |
+   | **Access: Organizations, Identity Providers, and Groups** | **Read** | Status check: team domain, One-time PIN |
+   | **Workers Scripts** | **Read** | Status check: workers.dev subdomain |
 
    Some screens say **Write** instead of **Edit**; they are equivalent.
 4. **Account Resources:** *Include → your account*. Optionally set a **TTL** end date, for example one year.
 5. Click **Continue to summary**, then **Create Token**. Copy the token into your password manager, then into the credential file after `CLOUDFLARE_API_TOKEN=`.
-6. Run `scripts/infra/terraform.sh check`. It should report `CLOUDFLARE_API_TOKEN: set`.
+6. Tell Claude it is saved. Claude runs `check` and `status`, which verify the token, Zero Trust, One-time PIN and the subdomain without showing the token.
 
 *Workers R2 Storage: Edit* lets Terraform create the `dls-<env>-media` buckets. The account-level permission technically covers every bucket, including `automation-assets`. Terraform only changes resources in its state, and you review every plan before it is applied.
 
@@ -98,15 +107,14 @@ Your account already stores about 6.5 GB in R2, against a 10 GB-month free tier.
 ## 8. Deployment token `dls-deploy`
 
 1. **Create Custom Token** as in step 6, named `dls-deploy`.
-2. Account permissions: **Workers Scripts: Edit** and **D1: Edit**.
-3. With a custom domain, also add **Zone → Workers Routes: Edit**, and under **Zone Resources** include only that zone.
-4. Store it in GitHub, not in the credential file. In a terminal at the repository root:
+2. Account permissions:
+   - **Workers Scripts: Edit**;
+   - **D1: Edit** (migrations);
+   - **Account Settings: Read** (lets Wrangler read account details during deployment).
 
-   ```sh
-   gh secret set CLOUDFLARE_API_TOKEN --env dev     # paste when asked; not echoed
-   ```
-
-   Repeat for `test`. For `prod`, consider a separate token.
+   No zone permissions are needed with workers.dev.
+3. Paste it into the credential file after `DLS_DEPLOY_API_TOKEN=`.
+4. Claude runs `scripts/infra/terraform.sh push-deploy-token dev` (and `test`), which hands it to `gh secret set` on stdin. For `prod`, consider a separate token later.
 
 ## 9. Provision DEV (after steps 3–6)
 

@@ -193,6 +193,8 @@ class ApiClient:
     ) -> Response:
         headers = {
             "X-DLS-Client": f"audio-processor/{__version__}",
+            # A descriptive agent: workers.dev's Browser Integrity Check rejects library defaults.
+            "User-Agent": f"DanishListeningStudio-AudioProcessor/{__version__}",
             "Accept": "application/json",
         }
         if self.credentials is not None:

@@ -7,12 +7,14 @@
 // stored audio reaches 80% of MAX_STORAGE_BYTES. The quotas of dev, test and prod add up to
 // less than the R2 free tier, so staying under every quota keeps R2 storage free.
 import { pathToFileURL } from "node:url";
+import { USER_AGENT } from "../lib/http.mjs";
 import { credentialsFrom, parseArgs } from "./smoke.mjs";
 
 export const WARN_FRACTION = 0.8;
 
 export async function monitor({ url, environment, credentials, fetch, log = console.log }) {
   const headers = {
+    "User-Agent": USER_AGENT,
     "CF-Access-Client-Id": credentials.clientId,
     "CF-Access-Client-Secret": credentials.clientSecret,
   };

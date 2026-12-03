@@ -126,6 +126,9 @@ test("maps Terraform outputs to GitHub variables and secrets", () => {
 function fakeSite({ health = {}, anonymous = 302, version = "v1", usage = {}, meRole } = {}) {
   return async (url, init = {}) => {
     const path = new URL(url).pathname;
+    if (!String(init.headers?.["User-Agent"] ?? "").startsWith("DanishListeningStudio")) {
+      return new Response("error code: 1010", { status: 403 }); // workers.dev integrity check
+    }
     const authed = init.headers?.["CF-Access-Client-Id"] === "id";
     if (!authed) {
       return new Response(null, {

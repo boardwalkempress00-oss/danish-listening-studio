@@ -2,7 +2,17 @@
 
 Language-independent contracts shared by the audio processor, the Cloudflare API and the web frontend.
 
-> **Status:** contains the transcript JSON Schema only. No TypeScript package is initialized yet.
+> **Status:** the transcript JSON Schema plus the TypeScript package `@dls/shared` used by the API (and later the web app).
+
+## TypeScript package (`src/`)
+
+| Module | Contents |
+| --- | --- |
+| `transcript.ts` | `validateTranscript` (schema and relational invariants, same rules as the Python processor), `untranslatedSegments` |
+| `identity.ts` | `lessonIdFor`, `transcriptIdFor` (UUIDv5), `isLessonId`, `sha256Hex`: identical to the processor's lesson identity |
+| `api.ts` | API request and response types, header names, accepted audio content types |
+
+Tests (`npm test -w packages/shared`) check the validator differentially against Ajv with the canonical schema, and the identity functions against vectors from the Python implementation. Workers forbid Ajv's runtime code generation, which is why the validator is hand-written.
 
 ## Schemas
 

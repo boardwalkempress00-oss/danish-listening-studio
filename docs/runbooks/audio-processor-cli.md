@@ -173,7 +173,7 @@ The summary never contains transcript text, directory paths or credentials. The 
 
 ## 8. Offline inference and privacy
 
-- **Local only:** transcription is local. Audio, transcripts and metadata are never uploaded, and no paid APIs are used.
+- **Local only:** transcription is local and no paid APIs are used. Audio and transcripts are uploaded only by the explicit `upload` command, to the project's own private API ([deployment runbook](cloudflare-deployment.md#6-upload-processed-lessons)).
 - **Offline model loading:** models are resolved from the local cache only; the backend makes no network requests (verified with all connections blocked). `HF_HUB_OFFLINE=1` may be set as extra protection. Integrity verification reads local files only.
 - **Diagnostics:** logs and summaries name models by repository and revision (or `local:<directory name>`); they never contain local paths or transcript text.
 - **Original audio:** it is only read.

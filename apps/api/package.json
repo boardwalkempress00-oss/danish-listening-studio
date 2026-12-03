@@ -1,0 +1,23 @@
+{
+  "name": "@dls/api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "wrangler deploy --dry-run --outdir dist --env dev",
+    "dev": "wrangler dev --env dev --local"
+  },
+  "dependencies": {
+    "@dls/shared": "0.1.0",
+    "hono": "4.13.23",
+    "jose": "6.2.19"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.2",
+    "@cloudflare/workers-types": "5.20261201.1",
+    "vitest": "5.1.2",
+    "wrangler": "4.170.0"
+  }
+}

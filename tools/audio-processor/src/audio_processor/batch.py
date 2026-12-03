@@ -377,7 +377,7 @@ def assess_quality(transcript: PublicTranscript) -> QualityReport:
     )
 
 
-def _check_completed_lesson(
+def check_completed_lesson(
     manifest: LessonManifest, lesson_dir: Path, lesson_id: str, profile: ProcessingProfile
 ) -> None:
     """Refuse a completed lesson whose record does not match this run or its own files."""
@@ -602,7 +602,7 @@ class BatchRunner:
                 raise OutputFileError(
                     f"Lesson {lesson_id} has an unreadable {MANIFEST_FILE}; inspect it manually."
                 )
-            _check_completed_lesson(manifest, lesson_dir, lesson_id, profile)
+            check_completed_lesson(manifest, lesson_dir, lesson_id, profile)
             result.status, result.reason = "skipped", "already completed"
             result.warnings = manifest.quality.warnings
             self.progress("  skipped: already completed")

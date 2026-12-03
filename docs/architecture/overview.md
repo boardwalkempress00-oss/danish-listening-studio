@@ -1,6 +1,6 @@
 # Architecture Overview
 
-> **Status: proposed design.** Nothing in this document has been implemented, deployed or performance-tested. It describes the intended architecture that implementation tasks will follow. Decisions are recorded in [ADRs](#architecture-decision-records).
+> **Status: partly implemented.** The local processor and the backend (API, D1 schema, Terraform) are implemented and tested locally; nothing is deployed. The web app is still a design. Where this document and an ADR differ, the ADR is authoritative. Decisions are recorded in [ADRs](#architecture-decision-records).
 
 ## 1. System context
 
@@ -244,6 +244,7 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](adr/0005-ci-quality-gate.md)
 - [ADR 0006 — Whisper model selection and bounded MLX cache](adr/0006-whisper-model-selection-bounded-mlx-cache.md)
 - [ADR 0007 — Local translation model and guarded batch processing](adr/0007-local-translation-and-guarded-batch.md)
+- [ADR 0008 — Cloudflare backend, Access verification and idempotent ingestion](adr/0008-cloudflare-backend-and-ingestion.md)
 
 ## Related documentation
 

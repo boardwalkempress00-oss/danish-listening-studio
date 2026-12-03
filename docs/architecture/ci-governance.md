@@ -36,15 +36,17 @@ This document describes the continuous integration (CI) pipeline and repository 
 flowchart LR
     trigger["Trigger<br/>pull_request to main<br/>push to main<br/>workflow_dispatch"]
 
-    subgraph parallel["Five parallel validation jobs - no needs between them"]
+    subgraph parallel["Seven parallel validation jobs - no needs between them"]
         wv["workflow-validation<br/>actionlint 1.7.12 + shellcheck"]
         ml["markdown-lint<br/>markdownlint-cli2 0.24.2"]
         ss["secret-scanning<br/>Gitleaks 8.30.1, full history"]
         rv["repository-validation<br/>validate-repository.sh"]
         pq["python-quality<br/>uv lock, Ruff, mypy, pytest 90%,<br/>build, wheel smoke test<br/>pinned FFmpeg 9.1"]
+        ts["typescript-quality<br/>npm ci, Biome, tsc, Vitest in workerd,<br/>Wrangler dry-run build"]
+        tf["terraform-validation<br/>fmt, validate, mocked-provider tests"]
     end
 
-    gate["CI Quality Gate<br/>needs: all five<br/>if: not cancelled<br/>evaluates toJSON of needs"]
+    gate["CI Quality Gate<br/>needs: all seven<br/>if: not cancelled<br/>evaluates toJSON of needs"]
     ruleset["Ruleset: Protect main<br/>required check: CI Quality Gate<br/>strict, PR required, no bypass"]
     main[("Protected main<br/>squash merge only")]
 
@@ -53,11 +55,15 @@ flowchart LR
     trigger --> ss
     trigger --> rv
     trigger --> pq
+    trigger --> ts
+    trigger --> tf
     wv --> gate
     ml --> gate
     ss --> gate
     rv --> gate
     pq --> gate
+    ts --> gate
+    tf --> gate
     gate -->|"status check"| ruleset
     ruleset -->|"all rules pass"| main
 ```
@@ -71,8 +77,10 @@ flowchart LR
 | `secret-scanning` | Secret scanning (Gitleaks) | Scans the full Git history with default Gitleaks rules; findings are redacted in logs | 10 min |
 | `repository-validation` | Repository validation | Checks required directories, required documents, required ADR sections, and that nothing under `data/` is tracked | 5 min |
 | `python-quality` | Python Quality | Verifies the lockfile, lints, checks formatting and types, runs the full test suite with FFmpeg required and coverage ≥ 90%, builds the package and smoke-tests the installed wheel; uploads JUnit and coverage reports. See [section 3](#3-python-quality-job) | 15 min (FFmpeg install step: 5 min) |
+| `typescript-quality` | TypeScript Quality | Node 24.18.0; `npm ci` from `package-lock.json` (install scripts allowed only for the pinned esbuild and workerd versions listed in `allowScripts`), `biome ci`, strict type-check, Vitest for `packages/shared` and `apps/api` (API tests run in `workerd` with emulated D1 and R2), and a `wrangler deploy --dry-run` bundle build. No Cloudflare credentials | 15 min |
+| `terraform-validation` | Terraform Validation | Terraform 1.15.8; `fmt -check`, `init -lockfile=readonly -backend=false`, `validate` for every environment and `terraform test` of the module with a mocked provider. No credentials, no state | 10 min |
 
-The five jobs declare no `needs`, so GitHub schedules them concurrently. **Verified:** in PR #11 recovery run 46861045727 the five jobs started between 10:25:43 and 10:25:45 UTC, and the gate started only after all five completed (10:26:22).
+The jobs declare no `needs`, so GitHub schedules them concurrently. **Verified:** in PR #11 recovery run 46861045727 the five jobs started between 10:25:43 and 10:25:45 UTC, and the gate started only after all five completed (10:26:22).
 
 ## 3. Python Quality job
 
@@ -357,6 +365,8 @@ Because the owner can still edit or disable the ruleset, governance relies on th
 | `DavidAnson/markdownlint-cli2-action` | v25.1.0 | `3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7` | Annotated, signed tag peels to this commit; the commit itself is unsigned; reachable from upstream `main` |
 | `astral-sh/setup-uv` | v10.4.1 | `2a39bcff78b189a5800d31cfcf0205c7a3e8381e` | Pinned by SHA in `ci.yml`; tag-to-SHA mapping not re-verified in this review |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` | Pinned by SHA in `ci.yml`; tag-to-SHA mapping not re-verified in this review |
+| `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | Pinned by SHA in `ci.yml` |
+| `hashicorp/setup-terraform` | v4.0.1 | `dfe3c3f87815947d99a8997f908cb6525fc44e9e` | Pinned by SHA in `ci.yml` |
 
 ### Tools (pinned version plus integrity control)
 
@@ -369,6 +379,8 @@ Because the owner can still edit or disable the ruleset, governance relies on th
 | Python | 3.12.13 | python-build-standalone, downloaded by uv | Managed by uv; not independently pinned by hash in `ci.yml` |
 | Python packages | `uv.lock` | PyPI | Hashes recorded in `uv.lock`; `--locked` everywhere except the wheel smoke test |
 | FFmpeg / FFprobe | 9.1 (`n9.1-7-gb19b76de55`) | `ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-9.1.tar.xz` | `sha256sum --check --strict`; equals the GitHub asset digest |
+| npm packages | `package-lock.json` | npm registry | `integrity` hashes in the lockfile; exact versions (`save-exact`) |
+| Terraform provider `cloudflare/cloudflare` | 5.29.0 | Terraform registry | `.terraform.lock.hcl` hashes; `-lockfile=readonly` |
 | shellcheck, jq, tar, xz | Runner-provided | Preinstalled on `ubuntu-24.04` | Presence checked for shellcheck only; versions not pinned |
 
 **Verified:** run logs show the actionlint, Gitleaks and FFmpeg checksums reported `OK`. The runner provided shellcheck 0.9.0 in run 46406405747.

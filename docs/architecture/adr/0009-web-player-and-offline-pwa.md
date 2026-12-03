@@ -36,7 +36,7 @@ Milestones 3 and 4 deliver the learner-facing application: a bilingual player wi
    - Conflicts use the API's ordering by the client's timestamp. Vocabulary deletions are kept as local tombstones until the server confirms them.
 8. **Local development stack:**
    - `npm start` builds the app, migrates the emulated D1, and starts `wrangler dev` serving both the API and the web app (Workers static assets, as in production). It then seeds synthetic lessons through the real ingestion protocol.
-   - **Development authentication** (`DEV_AUTH_EMAIL`, passed only on the command line) is accepted only when `ENVIRONMENT=local`. In any other environment the Worker refuses to serve.
+   - **Development authentication** (`DEV_AUTH_EMAIL`, passed only on the command line) is accepted only when `ENVIRONMENT=local` and the request is addressed to a loopback host (`127.0.0.1`, `localhost`, `[::1]`). In any other environment the Worker refuses to serve; on any other host it answers 403.
 9. **Audio over the 95 MiB upload limit:**
    - **Measured need:** a 60-minute MP3 at 128 kbit/s is about 58 MB and at 192 kbit/s about 86 MB, so typical podcast episodes fit. Only uncompressed audio (WAV) exceeds the limit.
    - **Decision:** the uploader refuses oversized files before hashing and tells the user to convert the source to MP3 or M4A *before* processing. Lesson identity and transcript timestamps belong to the exact audio file, so re-encoding after processing would invalidate them.

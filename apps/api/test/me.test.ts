@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { call, errorCode, fixture, ingest, OWNER, UPLOADER } from "./support.ts";
 
 const DEV = "Learner@Localhost";
+const LOCAL = "http://127.0.0.1:8787";
 
 const keyOf = async (subject: string): Promise<string> =>
   (await sha256Hex(new TextEncoder().encode(subject) as Uint8Array<ArrayBuffer>)).slice(0, 16);
@@ -43,7 +44,11 @@ describe("local development authentication (DEV_AUTH_EMAIL)", () => {
     vi.spyOn(console, "log").mockImplementation((line: string) => {
       logs.push(line);
     });
-    const response = await call("/api/v1/me", { as: "none", env: { DEV_AUTH_EMAIL: DEV } });
+    const response = await call("/api/v1/me", {
+      as: "none",
+      env: { DEV_AUTH_EMAIL: DEV },
+      origin: LOCAL,
+    });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       role: "owner",
@@ -61,17 +66,20 @@ describe("local development authentication (DEV_AUTH_EMAIL)", () => {
     const f = await fixture();
     await ingest(f);
     const env = { DEV_AUTH_EMAIL: DEV };
-    const lessons = await call("/api/v1/lessons", { as: "none", env });
+    const lessons = await call("/api/v1/lessons", { as: "none", env, origin: LOCAL });
     expect(lessons.status).toBe(200);
     const path = "/api/v1/vocabulary/00000000-0000-4000-8000-000000000001";
     const blocked = await call(path, {
       as: "none",
       env,
+      origin: LOCAL,
       method: "DELETE",
       withoutClientHeader: true,
     });
     expect(blocked.status).toBe(403);
-    expect((await call(path, { as: "none", env, method: "DELETE" })).status).toBe(204);
+    expect((await call(path, { as: "none", env, origin: LOCAL, method: "DELETE" })).status).toBe(
+      204,
+    );
   });
 
   it.each(["dev", "test", "prod", "staging", ""])(
@@ -86,7 +94,7 @@ describe("local development authentication (DEV_AUTH_EMAIL)", () => {
       const env = { ENVIRONMENT: environment, DEV_AUTH_EMAIL: DEV };
       for (const as of ["none", "owner"] as const) {
         for (const path of ["/api/v1/me", "/api/v1/lessons", `/api/v1/lessons/${f.id}/audio`]) {
-          const response = await call(path, { as, env });
+          const response = await call(path, { as, env, origin: LOCAL });
           expect(response.status).toBe(500);
           expect(await errorCode(response)).toBe("internal_error");
         }
@@ -99,9 +107,22 @@ describe("local development authentication (DEV_AUTH_EMAIL)", () => {
     const response = await call("/api/v1/me", {
       as: "none",
       env: { DEV_AUTH_EMAIL: "not an email" },
+      origin: LOCAL,
     });
     expect(response.status).toBe(500);
   });
+
+  it.each(["https://api.test", "http://192.168.1.20:8787", "http://localhost.example.com"])(
+    "refuses development authentication on the non-loopback host %s",
+    async (origin) => {
+      const env = { DEV_AUTH_EMAIL: DEV };
+      for (const as of ["none", "owner"] as const) {
+        const response = await call("/api/v1/me", { as, env, origin });
+        expect(response.status).toBe(403);
+        expect(await errorCode(response)).toBe("forbidden");
+      }
+    },
+  );
 
   it("requires the Access JWT locally when DEV_AUTH_EMAIL is empty or absent", async () => {
     for (const env of [{}, { DEV_AUTH_EMAIL: "" }, { DEV_AUTH_EMAIL: "  " }]) {

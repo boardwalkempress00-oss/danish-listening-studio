@@ -2,7 +2,7 @@
 
 Local Python pipeline for Danish Listening Studio. It normalizes Danish audio with FFmpeg, transcribes it with word-level timestamps, translates each segment to English and, in a later milestone, will upload the results through the Workers API. See [ADR 0002](../../docs/architecture/adr/0002-local-ai-processing.md) and the [architecture overview](../../docs/architecture/overview.md).
 
-> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated. By default it uses Whisper Medium at a pinned, hash-verified revision with a 1024 MiB MLX cache limit, chosen from local benchmarks ([evaluation](../../docs/architecture/whisper-benchmark-evaluation.md), [ADR 0006](../../docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)). **No model is bundled**: it must be downloaded explicitly. Accuracy has been measured on 233 human-reviewed words only. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). `translate` adds English translations with the pinned, hash-verified OPUS-MT model, and `batch` turns folders of audio into bilingual lessons under memory and swap protection, idempotently and resumably ([bilingual batch runbook](../../docs/runbooks/bilingual-batch.md), [ADR 0007](../../docs/architecture/adr/0007-local-translation-and-guarded-batch.md)). All processing is local: audio, metadata and transcripts are never uploaded.
+> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated. By default it uses Whisper Medium at a pinned, hash-verified revision with a 1024 MiB MLX cache limit, chosen from local benchmarks ([evaluation](../../docs/architecture/whisper-benchmark-evaluation.md), [ADR 0006](../../docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)). **No model is bundled**: it must be downloaded explicitly. Accuracy has been measured on 233 human-reviewed words only. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). `translate` adds English translations with the pinned, hash-verified OPUS-MT model, and `batch` turns folders of audio into bilingual lessons under memory and swap protection, idempotently and resumably ([bilingual batch runbook](../../docs/runbooks/bilingual-batch.md), [ADR 0007](../../docs/architecture/adr/0007-local-translation-and-guarded-batch.md)). All processing is local. Audio and transcripts leave the machine only through the explicit `upload` command, which sends completed lessons to the project's own private, Access-protected API ([deployment runbook](../../docs/runbooks/cloudflare-deployment.md#6-upload-processed-lessons)).
 
 | Item | Value |
 | --- | --- |
@@ -127,6 +127,19 @@ uv run --locked --extra mlx --extra translate audio-processor batch ../../data/a
   - Exit codes: 0 completed, 1 failures or resource stop, 130 interrupted.
 
 Details: [Bilingual batch runbook](../../docs/runbooks/bilingual-batch.md).
+
+### Upload to the API
+
+```bash
+export DLS_API_URL=https://<app hostname>
+export DLS_ACCESS_CLIENT_ID=… DLS_ACCESS_CLIENT_SECRET=…   # Access service token, never in files
+uv run --locked audio-processor upload ../../data/audio -o ../../data/transcripts --podcast "Name"
+```
+
+- Uploads only lessons that `batch` completed for the selected processing profile (same `--model` and `--translation-model-path`) and that still match their manifest hashes.
+- Protocol: health check, register, audio, transcript, complete. Every step is idempotent, so a rerun resumes and skips finished lessons.
+- Retries network errors, 408, 425, 429 and 5xx up to 4 attempts with backoff; never follows redirects (an Access login redirect is a credential error).
+- Requires HTTPS except for loopback addresses. Uses the standard library only. Writes `reports/upload-<time>-<id>.json`; exit 1 if any file failed or was not processed, 130 if interrupted.
 
 ### Exit codes
 
@@ -478,7 +491,7 @@ tools/audio-processor/
 ├── src/audio_processor/
 │   ├── __init__.py        # version from package metadata
 │   ├── __main__.py        # python -m audio_processor
-│   ├── cli.py             # Typer application: inspect, preprocess, transcribe, validate, translate, batch
+│   ├── cli.py             # Typer application: inspect, preprocess, transcribe, validate, translate, batch, upload
 │   ├── errors.py          # exception hierarchy
 │   ├── ffmpeg.py          # safe FFmpeg/FFprobe invocation, path redaction
 │   ├── models.py          # Pydantic metadata models
@@ -496,6 +509,7 @@ tools/audio-processor/
 │   ├── resources.py       # resource guard: preflight, monitoring, supervised stage processes
 │   ├── batch.py           # batch runner: lesson identity, idempotency, retries, manifests, reports
 │   ├── batch_worker.py    # child process for one transcribe or translate stage
+│   ├── upload.py          # authenticated, idempotent upload of completed lessons to the API
 │   ├── benchmark/         # Whisper benchmark harness (python -m audio_processor.benchmark)
 │   │   ├── cli.py         # run, models, verify commands
 │   │   ├── runner.py      # preflight, sequential supervision, termination, reports

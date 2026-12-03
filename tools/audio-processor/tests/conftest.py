@@ -119,6 +119,45 @@ def _blocked(name: str) -> Callable[..., Any]:
     return guard
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def _loopback_method(name: str) -> Callable[..., Any]:
+    original = _ORIGINAL_SOCKET_METHODS[name]
+
+    def guard(self: socket.socket, address: Any, *args: Any, **kwargs: Any) -> Any:
+        host = address[0] if isinstance(address, tuple) else None
+        if self.family in _INTERNET_FAMILIES and host not in _LOOPBACK_HOSTS:
+            _NETWORK_ATTEMPTS.append(f"socket.{name}")
+            raise OSError(f"Network access is blocked during tests ({name}).")
+        return original(self, address, *args, **kwargs)
+
+    return guard
+
+
+def _loopback_function(name: str) -> Callable[..., Any]:
+    original = _ORIGINAL_SOCKET_FUNCTIONS[name]
+
+    def guard(address: Any, *args: Any, **kwargs: Any) -> Any:
+        host = address[0] if isinstance(address, tuple) else address
+        if host not in _LOOPBACK_HOSTS:
+            _NETWORK_ATTEMPTS.append(f"socket.{name}")
+            raise OSError(f"Network access is blocked during tests ({name}).")
+        return original(address, *args, **kwargs)
+
+    return guard
+
+
+@pytest.fixture
+def loopback_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allows connections to this machine's loopback interface only (for a local fake API).
+    Every other address stays blocked and still fails the session."""
+    for name in _ORIGINAL_SOCKET_METHODS:
+        monkeypatch.setattr(socket.socket, name, _loopback_method(name))
+    for name in _ORIGINAL_SOCKET_FUNCTIONS:
+        monkeypatch.setattr(socket, name, _loopback_function(name))
+
+
 def _repository_files() -> dict[str, tuple[int, int]]:
     """Relative path -> (size, modification time in ns). Metadata only; never reads files."""
     files: dict[str, tuple[int, int]] = {}

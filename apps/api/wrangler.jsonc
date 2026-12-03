@@ -1,0 +1,113 @@
+// Danish Listening Studio API. Top-level settings are for local development and tests only;
+// deployed environments are env.dev, env.test and env.prod. Resource IDs come from
+// `terraform output` (infrastructure/terraform); they are identifiers, not secrets.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "dls-api-local",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-28",
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dls-local",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "dls-local-media" }],
+  "vars": {
+    "ENVIRONMENT": "local",
+    "APP_VERSION": "0.1.0",
+    "ACCESS_TEAM_DOMAIN": "dls-local.cloudflareaccess.com",
+    "ACCESS_AUD": "local-test-audience",
+    "ALLOWED_EMAILS": "owner@example.com",
+    "UPLOADER_CLIENT_IDS": "uploader.access",
+    "MAX_AUDIO_BYTES": "99614720",
+    "MAX_TRANSCRIPT_BYTES": "5242880",
+    "MAX_STORAGE_BYTES": "1073741824"
+  },
+  "env": {
+    "dev": {
+      "name": "dls-api-dev",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": { "enabled": true },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dls-dev",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "dls-dev-media" }],
+      "vars": {
+        "ENVIRONMENT": "dev",
+        "APP_VERSION": "0.1.0",
+        "ACCESS_TEAM_DOMAIN": "REPLACE-team.cloudflareaccess.com",
+        "ACCESS_AUD": "REPLACE-with-terraform-output-access_application_aud",
+        "ALLOWED_EMAILS": "REPLACE-owner@example.com",
+        "UPLOADER_CLIENT_IDS": "REPLACE-with-terraform-output-uploader_service_token_client_id",
+        "MAX_AUDIO_BYTES": "99614720",
+        "MAX_TRANSCRIPT_BYTES": "5242880",
+        "MAX_STORAGE_BYTES": "1073741824"
+      }
+    },
+    "test": {
+      "name": "dls-api-test",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": { "enabled": true },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dls-test",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "dls-test-media" }],
+      "vars": {
+        "ENVIRONMENT": "test",
+        "APP_VERSION": "0.1.0",
+        "ACCESS_TEAM_DOMAIN": "REPLACE-team.cloudflareaccess.com",
+        "ACCESS_AUD": "REPLACE-with-terraform-output-access_application_aud",
+        "ALLOWED_EMAILS": "REPLACE-owner@example.com",
+        "UPLOADER_CLIENT_IDS": "REPLACE-with-terraform-output-uploader_service_token_client_id",
+        "MAX_AUDIO_BYTES": "99614720",
+        "MAX_TRANSCRIPT_BYTES": "5242880",
+        "MAX_STORAGE_BYTES": "1073741824"
+      }
+    },
+    "prod": {
+      "name": "dls-api-prod",
+      "workers_dev": false,
+      "preview_urls": false,
+      "observability": { "enabled": true },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "dls-prod",
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "dls-prod-media" }],
+      "vars": {
+        "ENVIRONMENT": "prod",
+        "APP_VERSION": "0.1.0",
+        "ACCESS_TEAM_DOMAIN": "REPLACE-team.cloudflareaccess.com",
+        "ACCESS_AUD": "REPLACE-with-terraform-output-access_application_aud",
+        "ALLOWED_EMAILS": "REPLACE-owner@example.com",
+        "UPLOADER_CLIENT_IDS": "REPLACE-with-terraform-output-uploader_service_token_client_id",
+        "MAX_AUDIO_BYTES": "99614720",
+        "MAX_TRANSCRIPT_BYTES": "5242880",
+        "MAX_STORAGE_BYTES": "8589934592"
+      }
+    }
+  }
+}

@@ -1,0 +1,108 @@
+import { isLessonId, type VocabularyEntry } from "@dls/shared";
+import { Hono } from "hono";
+import { type AppContext, type AppEnv, allow } from "../app.ts";
+import { AppError, notFound } from "../errors.ts";
+import { findLesson, now } from "../lessons.ts";
+import {
+  integer,
+  invalid,
+  jsonBody,
+  only,
+  optionalInteger,
+  optionalText,
+  text,
+} from "../validation.ts";
+
+export const vocabularyRoutes = new Hono<AppEnv>();
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const COLUMNS =
+  "id, danish, english, note, lesson_id, segment_id, client_updated_at, created_at, updated_at";
+
+function entryId(c: AppContext): string {
+  const id = c.req.param("id") ?? "";
+  if (!UUID.test(id)) {
+    throw notFound("Vocabulary entry");
+  }
+  return id;
+}
+
+vocabularyRoutes.get("/vocabulary", async (c) => {
+  const { subject } = allow(c, "owner");
+  const lesson = c.req.query("lesson_id");
+  if (lesson !== undefined && !isLessonId(lesson)) {
+    throw invalid("lesson_id has an invalid format.");
+  }
+  const statement =
+    lesson === undefined
+      ? c.env.DB.prepare(
+          `SELECT ${COLUMNS} FROM vocabulary WHERE user_id = ? ORDER BY created_at`,
+        ).bind(subject)
+      : c.env.DB.prepare(
+          `SELECT ${COLUMNS} FROM vocabulary WHERE user_id = ? AND lesson_id = ? ORDER BY created_at`,
+        ).bind(subject, lesson);
+  const { results } = await statement.all<VocabularyEntry>();
+  return c.json({ vocabulary: results });
+});
+
+/** Creates or updates an entry under a client-generated UUID; the latest client write wins. */
+vocabularyRoutes.put("/vocabulary/:id", async (c) => {
+  const { subject } = allow(c, "owner");
+  const id = entryId(c);
+  const body = await jsonBody(c.req.raw);
+  only(body, ["danish", "english", "note", "lesson_id", "segment_id", "client_updated_at"]);
+  const danish = text(body, "danish", 200);
+  const english = optionalText(body, "english", 500);
+  const note = optionalText(body, "note", 1000);
+  const lessonId =
+    body.lesson_id === null || body.lesson_id === undefined ? null : String(body.lesson_id);
+  if (
+    lessonId !== null &&
+    (!isLessonId(lessonId) || (await findLesson(c.env.DB, lessonId)) === null)
+  ) {
+    throw invalid("lesson_id does not refer to a lesson.");
+  }
+  const segmentId = lessonId === null ? null : optionalInteger(body, "segment_id", 0, 1_000_000);
+  const clientUpdatedAt = integer(body, "client_updated_at", 0, 8_640_000_000_000_000);
+  const timestamp = now();
+  const result = await c.env.DB.prepare(
+    `INSERT INTO vocabulary (id, user_id, danish, english, note, lesson_id, segment_id,
+       client_updated_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (id) DO UPDATE SET
+       danish = excluded.danish, english = excluded.english, note = excluded.note,
+       lesson_id = excluded.lesson_id, segment_id = excluded.segment_id,
+       client_updated_at = excluded.client_updated_at, updated_at = excluded.updated_at
+     WHERE vocabulary.user_id = excluded.user_id
+       AND excluded.client_updated_at > vocabulary.client_updated_at`,
+  )
+    .bind(
+      id,
+      subject,
+      danish,
+      english,
+      note,
+      lessonId,
+      segmentId,
+      clientUpdatedAt,
+      timestamp,
+      timestamp,
+    )
+    .run();
+  const entry = await c.env.DB.prepare(`SELECT ${COLUMNS}, user_id FROM vocabulary WHERE id = ?`)
+    .bind(id)
+    .first<VocabularyEntry & { user_id: string }>();
+  if (entry === null || entry.user_id !== subject) {
+    throw new AppError("conflict", "This entry ID is already in use.");
+  }
+  const { user_id: _owner, ...stored } = entry;
+  return c.json({ applied: result.meta.changes > 0, entry: stored });
+});
+
+vocabularyRoutes.delete("/vocabulary/:id", async (c) => {
+  const { subject } = allow(c, "owner");
+  await c.env.DB.prepare("DELETE FROM vocabulary WHERE id = ? AND user_id = ?")
+    .bind(entryId(c), subject)
+    .run();
+  return c.body(null, 204);
+});

@@ -1,0 +1,5 @@
+# Copy to terraform.tfvars (git-ignored) and replace the placeholder values.
+account_id         = "00000000000000000000000000000000"
+app_hostname       = "dls.example.com"
+allowed_emails     = ["owner@example.com"]
+access_team_domain = "example.cloudflareaccess.com"

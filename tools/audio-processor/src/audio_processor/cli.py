@@ -8,6 +8,7 @@ Commands:
 - ``validate``: validate a transcript JSON file against the public contract.
 - ``translate``: add English segment translations to a Danish transcript (local model).
 - ``batch``: transcribe and translate many audio files into lessons, safely and idempotently.
+- ``upload``: upload completed bilingual lessons to the API (idempotent, resumable).
 
 Exit codes: 0 success; 1 processing or validation failure; 2 invalid arguments;
 130 interrupted (Ctrl-C), after temporary files have been removed.
@@ -18,6 +19,7 @@ human-readable summary, but never errors or the JSON summary.
 """
 
 import json
+import os
 import time
 import uuid
 from enum import StrEnum
@@ -28,7 +30,13 @@ import typer
 from pydantic import BaseModel, ConfigDict
 
 from audio_processor import __version__
-from audio_processor.batch import REPORTS_DIR, BatchOptions, BatchRunner, discover_inputs
+from audio_processor.batch import (
+    REPORTS_DIR,
+    BatchOptions,
+    BatchRunner,
+    discover_inputs,
+    processing_profile,
+)
 from audio_processor.errors import (
     AudioProcessingError,
     BackendConfigurationError,
@@ -50,6 +58,13 @@ from audio_processor.public_transcript import PublicTranscript, dumps, loads, sp
 from audio_processor.safe_output import validate_new_output_path, write_new_file
 from audio_processor.transcription import TranscriptionBackend
 from audio_processor.translation import translate_transcript
+from audio_processor.upload import (
+    API_URL_ENV,
+    ApiClient,
+    Credentials,
+    Uploader,
+    validate_api_url,
+)
 
 PROG_NAME = "audio-processor"
 EXIT_PROCESSING_ERROR = 1
@@ -844,6 +859,97 @@ def batch_command(
     if report.stop_reason == "interrupted":
         raise typer.Exit(code=EXIT_INTERRUPTED)
     if report.status != "completed":
+        raise typer.Exit(code=EXIT_PROCESSING_ERROR)
+
+
+@app.command("upload")
+def upload_command(
+    inputs: Annotated[
+        list[Path],
+        typer.Argument(metavar="INPUT...", help="The original audio files and/or directories."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option("--output-dir", "-o", metavar="DIR", help="The batch output directory."),
+    ],
+    api_url: Annotated[
+        str | None,
+        typer.Option(
+            "--api-url",
+            metavar="URL",
+            help=f"API origin (default: ${API_URL_ENV}).",
+            show_default=False,
+        ),
+    ] = None,
+    podcast: Annotated[
+        str | None, typer.Option("--podcast", help="Podcast or series name for the library.")
+    ] = None,
+    recursive: Annotated[
+        bool, typer.Option("--recursive", "-r", help="Search directories recursively.")
+    ] = False,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", help="Whisper model the lessons were processed with."),
+    ] = None,
+    translation_model_path: Annotated[
+        Path | None,
+        typer.Option("--translation-model-path", metavar="DIR", help=_TRANSLATION_MODEL_PATH_HELP),
+    ] = None,
+    quiet: Annotated[
+        bool, typer.Option("--quiet", "-q", help="Suppress progress and the summary text.")
+    ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print the upload report as JSON to stdout.")
+    ] = False,
+) -> None:
+    """Upload completed bilingual lessons to the Danish Listening Studio API.
+
+    Uses the original audio and the lesson that `batch` produced for the same model options.
+    Authenticates with the Cloudflare Access service token in DLS_ACCESS_CLIENT_ID and
+    DLS_ACCESS_CLIENT_SECRET. Safe to repeat: uploaded lessons are skipped and interrupted
+    uploads resume.
+    """
+    try:
+        files = discover_inputs(inputs, recursive=recursive)
+        if not files:
+            raise InputFileError("No supported audio files found.")
+        url = validate_api_url(api_url or os.environ.get(API_URL_ENV, ""))
+        profile = processing_profile(
+            BatchOptions(
+                output_dir=output_dir, model=model, translation_model_path=translation_model_path
+            )
+        )
+        client = ApiClient(url, Credentials.from_environment(os.environ))
+        uploader = Uploader(
+            client,
+            output_dir,
+            profile,
+            podcast=podcast,
+            progress=lambda message: _progress(message, quiet=quiet),
+        )
+        report, report_path = uploader.run(files)
+    except AudioProcessingError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=EXIT_PROCESSING_ERROR) from error
+    except KeyboardInterrupt as error:
+        typer.echo("Interrupted; repeat the command to resume.", err=True)
+        raise typer.Exit(code=EXIT_INTERRUPTED) from error
+
+    counts = report.counts()
+    if as_json:
+        document = {
+            **report.model_dump(mode="json"),
+            "counts": counts,
+            "report_file": f"{REPORTS_DIR}/{report_path.name}",
+        }
+        typer.echo(json.dumps(document, ensure_ascii=False, sort_keys=True))
+    elif not quiet:
+        typer.echo(
+            f"Upload {report.status} ({report.environment or 'unknown environment'}): "
+            + ", ".join(f"{count} {name.replace('_', ' ')}" for name, count in counts.items())
+        )
+        typer.echo(f"Report: {REPORTS_DIR}/{report_path.name}")
+    if counts["failed"] or counts["not_processed"]:
         raise typer.Exit(code=EXIT_PROCESSING_ERROR)
 
 

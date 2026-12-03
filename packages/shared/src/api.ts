@@ -1,0 +1,124 @@
+/** API contract v1 shared by the Worker, the uploader and the web app. */
+
+export const API_PREFIX = "/api/v1";
+/** Required on every state-changing request (CSRF defence: forces a CORS preflight). */
+export const CLIENT_HEADER = "X-DLS-Client";
+/** Required on lesson deletion; must equal the lesson ID. */
+export const CONFIRM_DELETE_HEADER = "X-Confirm-Delete";
+export const REQUEST_ID_HEADER = "X-Request-Id";
+export const PROFILE_FINGERPRINT_PATTERN = /^[0-9a-f]{16}$/;
+
+export const AUDIO_CONTENT_TYPES = [
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/aac",
+  "audio/wav",
+  "audio/flac",
+] as const;
+export type AudioContentType = (typeof AUDIO_CONTENT_TYPES)[number];
+
+export type ErrorCode =
+  | "unauthenticated"
+  | "forbidden"
+  | "not_found"
+  | "method_not_allowed"
+  | "invalid_request"
+  | "conflict"
+  | "length_required"
+  | "payload_too_large"
+  | "unsupported_media_type"
+  | "range_not_satisfiable"
+  | "integrity_mismatch"
+  | "translation_incomplete"
+  | "lesson_incomplete"
+  | "quota_exceeded"
+  | "internal_error";
+
+export interface ErrorResponse {
+  error: { code: ErrorCode; message: string; request_id: string; details?: string[] };
+}
+
+export type LessonStatus = "pending" | "ready" | "deleting";
+
+export interface LessonRegistration {
+  transcript_id: string;
+  title: string;
+  podcast: string | null;
+  episode: string | null;
+  profile_fingerprint: string;
+  audio: {
+    sha256: string;
+    size_bytes: number;
+    content_type: AudioContentType;
+    duration_ms: number;
+  };
+  transcript: { sha256: string; size_bytes: number };
+}
+
+export interface Lesson {
+  id: string;
+  transcript_id: string;
+  title: string;
+  podcast: string | null;
+  episode: string | null;
+  status: LessonStatus;
+  duration_ms: number;
+  segment_count: number | null;
+  profile_fingerprint: string;
+  audio: { sha256: string; size_bytes: number; content_type: string; uploaded: boolean };
+  transcript: { sha256: string; size_bytes: number; uploaded: boolean };
+  created_at: string;
+  updated_at: string;
+  progress: Progress | null;
+}
+
+export interface LessonUpdate {
+  title?: string;
+  podcast?: string | null;
+  episode?: string | null;
+}
+
+export interface Progress {
+  lesson_id: string;
+  position_ms: number;
+  completed: boolean;
+  /** Client clock, epoch milliseconds; the latest write wins. */
+  client_updated_at: number;
+  updated_at: string;
+}
+
+export interface ProgressUpdate {
+  position_ms: number;
+  completed: boolean;
+  client_updated_at: number;
+}
+
+export interface VocabularyEntry {
+  id: string;
+  danish: string;
+  english: string | null;
+  note: string | null;
+  lesson_id: string | null;
+  segment_id: number | null;
+  client_updated_at: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export type VocabularyUpdate = Pick<
+  VocabularyEntry,
+  "danish" | "english" | "note" | "lesson_id" | "segment_id" | "client_updated_at"
+>;
+
+export interface Health {
+  status: "ok" | "degraded";
+  environment: string;
+  version: string;
+  checks: { database: boolean; storage: boolean };
+}
+
+export interface Usage {
+  stored_bytes: number;
+  quota_bytes: number;
+  lessons: number;
+}

@@ -24,6 +24,8 @@ npm start         # build apps/web, migrate, start, seed; then open http://127.0
 
 Pass options after `--`, for example `npm start -- --no-build --hmr`. `npm run local:seed` re-seeds a running server.
 
+The end-to-end tests (`npm run e2e -w apps/web`) start their own stack on port 8788 with separate state in `apps/api/.wrangler/e2e-state`. They never change the data of a running `npm start`. The environment variables `DLS_LOCAL_PORT` and `DLS_LOCAL_STATE` select the port and state directory.
+
 ## Local data and reset
 
 Lessons, progress and vocabulary persist in `apps/api/.wrangler/state` (git-ignored) across restarts. To start from scratch, stop `npm start`, then:
@@ -45,5 +47,5 @@ Audio files above 95 MiB are refused: convert the source to MP3 or M4A **before*
 
 ## Security
 
-- Development authentication signs every request in as the owner. It works only when `ENVIRONMENT` is `local`; the Worker refuses to serve if `DEV_AUTH_EMAIL` is set anywhere else, and `wrangler.jsonc` must never define it.
+- Development authentication signs every request in as the owner. It works only when `ENVIRONMENT` is `local` and the request is addressed to a loopback host (`127.0.0.1`, `localhost`, `[::1]`); the Worker refuses to serve if `DEV_AUTH_EMAIL` is set anywhere else, and `wrangler.jsonc` must never define it.
 - Never bind the development server to `0.0.0.0` or a LAN address (`--ip`) while development authentication is on: anyone on the network would have full access to your lessons. To test on an iPhone, use a deployed `dev` environment behind Cloudflare Access instead.

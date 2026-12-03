@@ -1,0 +1,60 @@
+name: Monitor
+
+# Daily health and storage check of every configured environment, with the read-only monitor
+# service token. A failure (unhealthy, or storage at 80% of its quota) makes GitHub notify the
+# repository owner. Environments without settings in the `monitor` GitHub environment are
+# skipped, so this workflow is quiet until the first deployment.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check ${{ matrix.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # Unprotected environment holding only the monitor URLs and read-only tokens.
+    environment: monitor
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: dev
+            key: DEV
+          - environment: test
+            key: TEST
+          - environment: prod
+            key: PROD
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.18.0"
+
+      - name: Check health and storage
+        env:
+          ENVIRONMENT: ${{ matrix.environment }}
+          URL: ${{ vars[format('DLS_{0}_URL', matrix.key)] }}
+          DLS_MONITOR_CLIENT_ID: ${{ vars[format('DLS_{0}_MONITOR_CLIENT_ID', matrix.key)] }}
+          DLS_MONITOR_CLIENT_SECRET: ${{ secrets[format('DLS_{0}_MONITOR_CLIENT_SECRET', matrix.key)] }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${URL}" ]]; then
+            echo "::notice::${ENVIRONMENT} is not configured for monitoring yet; skipped."
+            exit 0
+          fi
+          node scripts/deploy/monitor.mjs --url "${URL}" --environment "${ENVIRONMENT}" | tee -a "${GITHUB_STEP_SUMMARY}"

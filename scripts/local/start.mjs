@@ -138,7 +138,11 @@ async function main() {
   }
 
   console.log("Applying D1 migrations to the local database...");
-  run(process.execPath, [WRANGLER, "d1", "migrations", "apply", "DB", "--local", ...persist], API_DIR);
+  run(
+    process.execPath,
+    [WRANGLER, "d1", "migrations", "apply", "DB", "--local", ...persist],
+    API_DIR,
+  );
 
   const devArgs = [
     WRANGLER,

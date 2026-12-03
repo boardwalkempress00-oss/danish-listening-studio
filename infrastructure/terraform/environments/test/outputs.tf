@@ -43,3 +43,7 @@ output "app_hostname" {
 output "account_id" {
   value = module.environment.account_id
 }
+
+output "allowed_emails" {
+  value = module.environment.allowed_emails
+}

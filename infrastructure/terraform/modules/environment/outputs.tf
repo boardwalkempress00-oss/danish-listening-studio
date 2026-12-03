@@ -54,3 +54,8 @@ output "account_id" {
   description = "Cloudflare account ID (passthrough), used by Wrangler."
   value       = var.account_id
 }
+
+output "allowed_emails" {
+  description = "Owner email addresses (passthrough), for the Worker's ALLOWED_EMAILS."
+  value       = var.allowed_emails
+}

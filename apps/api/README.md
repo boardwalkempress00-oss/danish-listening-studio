@@ -4,23 +4,23 @@ Cloudflare Worker (Hono, TypeScript) that owns all access to D1 and R2. Design: 
 
 ## Endpoints (`/api/v1`)
 
-| Method and path                                    | Role            | Purpose                                                                    |
-| -------------------------------------------------- | --------------- | -------------------------------------------------------------------------- |
-| `GET /health`                                      | owner, uploader | D1 and R2 probe; 503 if degraded                                           |
-| `GET /me`                                          | owner, uploader | Role, email (owner), `user_key`, environment, `dev_auth`                   |
-| `GET /usage`                                       | owner           | Stored bytes and quota                                                     |
-| `GET /lessons`, `GET /podcasts`                    | owner           | Library of `ready` lessons                                                 |
-| `GET /lessons/:id`                                 | owner, uploader | Lesson metadata and ingestion status                                       |
-| `PATCH /lessons/:id`                               | owner           | Edit title and podcast                                                     |
-| `DELETE /lessons/:id`                              | owner           | Deletes R2 objects and D1 rows; needs `X-Confirm-Delete: <id>`; repeatable |
-| `PUT /lessons/:id`                                 | owner, uploader | Register a lesson (idempotent)                                             |
-| `PUT /lessons/:id/audio`                           | owner, uploader | Upload audio; SHA-256 verified by R2                                       |
-| `PUT /lessons/:id/transcript`                      | owner, uploader | Upload a bilingual transcript (contract v1, fully translated)              |
-| `POST /lessons/:id/complete`                       | owner, uploader | Re-verify both objects, mark `ready`                                       |
-| `GET`/`HEAD /lessons/:id/audio`                    | owner           | Audio with single-range `206`/`416`, ETag, `If-Range`                      |
-| `GET /lessons/:id/transcript`                      | owner           | Bilingual transcript                                                       |
-| `GET /progress`, `GET`/`PUT /lessons/:id/progress` | owner           | Playback progress, last write by client time wins                          |
-| `GET /vocabulary`, `PUT`/`DELETE /vocabulary/:id`  | owner           | Vocabulary entries (client UUIDs) with optional sentence context           |
+| Method and path                                    | Role                     | Purpose                                                                    |
+| -------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------- |
+| `GET /health`                                      | owner, uploader, monitor | D1 and R2 probe; 503 if degraded                                           |
+| `GET /me`                                          | owner, uploader, monitor | Role, email (owner), `user_key`, environment, `dev_auth`                   |
+| `GET /usage`                                       | owner, monitor           | Stored bytes and quota                                                     |
+| `GET /lessons`, `GET /podcasts`                    | owner                    | Library of `ready` lessons                                                 |
+| `GET /lessons/:id`                                 | owner, uploader          | Lesson metadata and ingestion status                                       |
+| `PATCH /lessons/:id`                               | owner                    | Edit title and podcast                                                     |
+| `DELETE /lessons/:id`                              | owner                    | Deletes R2 objects and D1 rows; needs `X-Confirm-Delete: <id>`; repeatable |
+| `PUT /lessons/:id`                                 | owner, uploader          | Register a lesson (idempotent)                                             |
+| `PUT /lessons/:id/audio`                           | owner, uploader          | Upload audio; SHA-256 verified by R2                                       |
+| `PUT /lessons/:id/transcript`                      | owner, uploader          | Upload a bilingual transcript (contract v1, fully translated)              |
+| `POST /lessons/:id/complete`                       | owner, uploader          | Re-verify both objects, mark `ready`                                       |
+| `GET`/`HEAD /lessons/:id/audio`                    | owner                    | Audio with single-range `206`/`416`, ETag, `If-Range`                      |
+| `GET /lessons/:id/transcript`                      | owner                    | Bilingual transcript                                                       |
+| `GET /progress`, `GET`/`PUT /lessons/:id/progress` | owner                    | Playback progress, last write by client time wins                          |
+| `GET /vocabulary`, `PUT`/`DELETE /vocabulary/:id`  | owner                    | Vocabulary entries (client UUIDs) with optional sentence context           |
 
 Every request needs a valid Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`); state-changing requests also need `X-DLS-Client`. Errors have the shape `{"error":{"code","message","request_id","details?"}}` with a stable `code` (see `src/errors.ts`). Logs are JSON lines without tokens or transcript text.
 
@@ -29,6 +29,8 @@ Every request needs a valid Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`); s
 - `GET /me` returns `{role, email, user_key, environment, dev_auth}`. `email` is null for the uploader. `user_key` is the first 16 hex digits of SHA-256 of the principal's subject; the web app namespaces offline storage with it.
 - **Development authentication (local only).** When `ENVIRONMENT` is `local` and the variable `DEV_AUTH_EMAIL` holds an email, every `/api/v1` request is authenticated as that owner (lowercased) without a JWT; `X-DLS-Client` is still required on state-changing requests and request logs carry `dev_auth: true`. It fails closed: with `DEV_AUTH_EMAIL` set in any other environment the Worker answers every API request with 500 `internal_error`. The variable is never in `wrangler.jsonc` (a Node test enforces this); `npm start` passes it with `wrangler dev --var`. See the [local development runbook](../../docs/runbooks/local-development.md).
 - **Vocabulary context.** `PUT /vocabulary/:id` accepts optional `context_da` (the Danish sentence the word came from) and `context_en` (its machine translation), each a string of at most 2000 characters or null; `english` stays the learner's own meaning. Migration `0002_vocabulary_context.sql` adds the columns.
+- **Vocabulary deletions are final.** `DELETE /vocabulary/:id` removes the entry and records a tombstone (migration `0003_vocabulary_deletions.sql`). A later `PUT` to that ID, for example from a device that edited the entry offline, returns 410 `gone`; clients then drop their copy.
+- **Monitor role.** Service tokens listed in `MONITOR_CLIENT_IDS` may call only `/health`, `/usage` and `/me`. The deployment smoke test and the daily monitor use them.
 
 ## Static web app
 
@@ -36,7 +38,7 @@ The Worker also serves the web app (`apps/web/dist`) as [Workers static assets](
 
 ## Configuration
 
-Bindings `DB` (D1) and `MEDIA` (R2) and the variables in `wrangler.jsonc` (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ALLOWED_EMAILS`, `UPLOADER_CLIENT_IDS`, size and quota limits). The top-level configuration is for local tests only; `env.dev`, `env.test` and `env.prod` contain placeholders to be filled from Terraform outputs. The Worker fails closed while any value is missing.
+Bindings `DB` (D1) and `MEDIA` (R2) and the variables in `wrangler.jsonc` (`ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`, `ALLOWED_EMAILS`, `UPLOADER_CLIENT_IDS`, `MONITOR_CLIENT_IDS`, size and quota limits). The top-level configuration is for local tests only. `env.dev`, `env.test` and `env.prod` contain placeholders; the Deploy workflow fills them from Terraform outputs with `scripts/deploy/render-wrangler.mjs`. The Worker fails closed while any value is missing.
 
 ## Development
 

@@ -9,7 +9,7 @@ This document describes the continuous integration (CI) pipeline and repository 
 - Troubleshooting: [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md)
 - Python test design: [Testing strategy](testing-strategy.md)
 
-> **Scope.** CI validates repository content (workflows, Markdown, secrets, repository structure) and the Python audio processor in `tools/audio-processor` (lockfile, lint, formatting, types, tests with coverage, package build and installed-wheel smoke test). There are no web, API, end-to-end or deployment jobs yet; see [Deferred improvements](#deferred-improvements).
+> **Scope.** CI validates repository content (workflows, Markdown, secrets, repository structure) and the Python audio processor in `tools/audio-processor` (lockfile, lint, formatting, types, tests with coverage, package build and installed-wheel smoke test). It also covers the TypeScript workspaces, the end-to-end tests and Terraform. Deployment and monitoring run in the separate `Deploy` and `Monitor` workflows (see [Deployment and monitoring workflows](#deployment-and-monitoring-workflows)).
 
 ## Evidence levels
 
@@ -494,6 +494,15 @@ Recorded in Step 3.8G; **none of these is fixed yet**. Severity reflects impact 
 
 The evidence can be re-inspected with the read-only commands in the [troubleshooting runbook](../runbooks/ci-troubleshooting.md#13-inspect-governance-read-only).
 
+## Deployment and monitoring workflows
+
+These are separate from CI and never run on pull requests. Details are in [ADR 0010](adr/0010-production-release.md) and the [production runbook](../runbooks/production.md).
+
+| Workflow | Trigger | Gate and protection | Credentials |
+| --- | --- | --- | --- |
+| `Deploy` (`deploy.yml`) | Manual dispatch from `main`; dev automatically after CI on `main` when `DLS_AUTO_DEPLOY_DEV=true` | Requires a successful CI run on `main` for the commit. GitHub environments `dev`, `test` and `prod` accept deployments only from `main`; `prod` requires the owner's approval. Concurrency is one per environment, never cancelled | Per-environment `CLOUDFLARE_API_TOKEN` (Workers Scripts and D1 Edit) and the read-only monitor service token |
+| `Monitor` (`monitor.yml`) | Daily at 06:17 UTC; manual | Unprotected environment `monitor`, restricted to `main`, holding only read-only monitor tokens | Monitor service token per environment |
+
 ## Deferred improvements
 
 Documented here and intentionally **not implemented** in this step.
@@ -503,8 +512,7 @@ Documented here and intentionally **not implemented** in this step.
 | Technical debt remediation | Items TD-1 to TD-12 in [section 12](#12-technical-debt-register) |
 | Dependabot | Version updates for `github-actions` and the Python lockfile so pins do not go stale; Dependabot security updates are currently disabled |
 | Release signature and provenance verification | Verify tool signatures or build attestations in addition to checksums |
-| Further application CI | TypeScript type-checking, Vitest, Playwright, builds and dependency vulnerability scanning once code exists; each new job is added to the gate's `needs` |
-| Deployment environment governance | GitHub environments for DEV, TEST and PROD with protection rules and manual PROD approval, per [ADR 0004](adr/0004-environment-isolation.md) |
+| Dependency vulnerability scanning | `npm audit` and `pip-audit` jobs added to the gate's `needs` |
 | Reusable workflow standardization | Extract shared setup (pinned tool install, checkout) into reusable workflows or composite actions as more workflows appear |
 | Require SHA pinning setting | Enable the repository setting that rejects unpinned actions |
 | Align ruleset merge methods | Restrict the ruleset's allowed merge methods to squash (TD-10) |

@@ -9,7 +9,8 @@
 #   scripts/infra/terraform.sh verify-r2 [--other-bucket <name>]   # read-only R2 access check
 #   scripts/infra/terraform.sh status [--write-tfvars <env> --email <owner>]   # read-only account status
 #   scripts/infra/terraform.sh verify <dev|test|prod>   # read-only check of provisioned resources
-#   scripts/infra/terraform.sh push-deploy-token <dev|test|prod>   # DLS_DEPLOY_API_TOKEN -> GitHub secret
+#   scripts/infra/terraform.sh verify-deploy-token   # read-only check of DLS_DEPLOY_API_TOKEN
+#   scripts/infra/terraform.sh push-deploy-token <dev|test|prod>   # verify, then -> GitHub secret
 #   scripts/infra/terraform.sh backup-state <dev|test|prod>   # state copy next to the credential file
 #
 # Credential file: $DLS_CREDENTIALS_FILE, default ~/.config/danish-listening-studio/cloudflare.env
@@ -109,10 +110,16 @@ if [[ "${environment}" == "check" ]]; then
   echo "  DLS_DEPLOY_API_TOKEN: ${deploy}"
   exit 0
 fi
-if [[ "${environment}" == "push-deploy-token" ]]; then
+if [[ "${environment}" == "verify-deploy-token" || "${environment}" == "push-deploy-token" ]]; then
   target="${2:-}"
-  [[ "${target}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh push-deploy-token <dev|test|prod>"
+  if [[ "${environment}" == "push-deploy-token" && ! "${target}" =~ ^(dev|test|prod)$ ]]; then
+    fail "usage: terraform.sh push-deploy-token <dev|test|prod>"
+  fi
   [[ "${deploy}" == "set" ]] || fail "DLS_DEPLOY_API_TOKEN is missing in ${FILE}"
+  # Passed in the environment of this one command only, never as an argument.
+  DLS_DEPLOY_TOKEN_CHECK="${deploy_token}" node "${ROOT}/scripts/infra/deploy-token-check.mjs" ||
+    fail "the deployment token did not pass its check; nothing was sent to GitHub"
+  [[ "${environment}" == "verify-deploy-token" ]] && exit 0
   # printf is a shell builtin: the token reaches gh on stdin, never in a process argument list.
   printf '%s' "${deploy_token}" | gh secret set CLOUDFLARE_API_TOKEN --env "${target}"
   echo "GitHub secret CLOUDFLARE_API_TOKEN set for environment ${target} (value not shown)."

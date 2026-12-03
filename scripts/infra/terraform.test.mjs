@@ -51,6 +51,21 @@ input="$(cat)"
 `,
   );
   chmodSync(gh, 0o755);
+  // Fake node for the deployment token check: records whether the token arrived in the
+  // environment (never in the arguments); fails when the file "check-fails" exists.
+  const node = join(bin, "node");
+  writeFileSync(
+    node,
+    `#!/usr/bin/env bash
+{
+  echo "node $*"
+  [[ "\${DLS_DEPLOY_TOKEN_CHECK:-}" == "deploy-${SECRET}" ]] && echo "check-env=intact"
+} > "${root}/node-calls"
+[[ -e "${root}/check-fails" ]] && exit 1
+exit 0
+`,
+  );
+  chmodSync(node, 0o755);
   return { root, file, bin };
 }
 
@@ -124,6 +139,10 @@ test("pushes the deployment token to GitHub on stdin only", () => {
   const ctx = setup(complete(`DLS_DEPLOY_API_TOKEN=deploy-${SECRET}\n`));
   const result = run(ctx, ["push-deploy-token", "dev"]);
   assert.equal(result.status, 0, result.stderr);
+  const check = readFileSync(join(ctx.root, "node-calls"), "utf8");
+  assert.match(check, /deploy-token-check\.mjs/);
+  assert.match(check, /check-env=intact/);
+  assert.equal(check.includes(`deploy-${SECRET} `), false);
   const calls = readFileSync(join(ctx.root, "gh-calls"), "utf8");
   assert.match(calls, /^gh secret set CLOUDFLARE_API_TOKEN --env dev$/m);
   assert.match(calls, /stdin=intact/);
@@ -137,6 +156,16 @@ test("pushes the deployment token to GitHub on stdin only", () => {
     /DLS_DEPLOY_API_TOKEN is missing/,
   );
   assert.match(run(missing, ["push-deploy-token", "staging"]).stderr, /usage/);
+});
+
+test("sends nothing to GitHub when the deployment token fails its check", () => {
+  const ctx = setup(complete(`DLS_DEPLOY_API_TOKEN=deploy-${SECRET}\n`));
+  writeFileSync(join(ctx.root, "check-fails"), "");
+  const result = run(ctx, ["push-deploy-token", "dev"]);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /nothing was sent to GitHub/);
+  assert.throws(() => readFileSync(join(ctx.root, "gh-calls"), "utf8"));
+  assert.equal(run(ctx, ["verify-deploy-token"]).status, 1);
 });
 
 test("backs up the state next to the credential file with private permissions", () => {

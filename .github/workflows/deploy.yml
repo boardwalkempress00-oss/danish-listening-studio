@@ -157,11 +157,13 @@ jobs:
           CONFIG: ${{ steps.configure.outputs.config }}
         run: |
           set -uo pipefail
-          # Both lookups are best effort: a first deployment has no previous version.
+          # Both lookups are best effort: a first deployment has no previous version, and
+          # `wrangler deployments list` then fails. The step shell runs with -e and pipefail, so
+          # each failure is caught explicitly instead of ending the deployment.
           previous="$(npx wrangler deployments list --config "${CONFIG}" --json 2>/dev/null \
-            | node ../../scripts/deploy/current-version.mjs)"
+            | node ../../scripts/deploy/current-version.mjs)" || previous=""
           bookmark="$(npx wrangler d1 time-travel info "dls-${DEPLOY_ENV}" --config "${CONFIG}" --json 2>/dev/null \
-            | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).bookmark??""))}catch{}})')"
+            | node -e 'let s="";process.stdin.on("data",(d)=>{s+=d}).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).bookmark??""))}catch{}})')" || bookmark=""
           echo "previous=${previous}" >> "${GITHUB_OUTPUT}"
           {
             echo "### Rollback point"

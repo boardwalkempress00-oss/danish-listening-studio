@@ -7,6 +7,8 @@ preprocessing uses the real FFmpeg on synthetic audio.
 import errno
 import json
 import os
+import re
+import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -27,6 +29,7 @@ from audio_processor.mlx_backend import (
 from audio_processor.public_transcript import loads
 from audio_processor.transcript import BackendTranscription
 from tests.conftest import AudioFactory, requires_ffmpeg, sha256
+from tests.test_benchmark_cli import ANSI_SGR, COLOUR_VARIABLES, strip_ansi
 from tests.test_transcription import MOCK_TRANSCRIPTION, FakeBackend
 
 pytestmark = pytest.mark.cli
@@ -48,6 +51,21 @@ class Result:
         assert self.stdout.count("\n") == 1, "stdout must hold exactly one JSON line"
         document: dict[str, Any] = json.loads(self.stdout)
         return document
+
+
+#: Rich panel and rule characters that frame help and usage-error text.
+_RICH_BORDERS = re.compile(r"[│╭╮╰╯─]")
+
+
+def rendered_text(text: str) -> str:
+    """Words of Rich-rendered output, independent of styling, borders and line wrapping.
+
+    Typer renders help and usage errors in Rich panels wrapped at the console width. When a
+    terminal is forced (``GITHUB_ACTIONS``, ``FORCE_COLOR`` or ``PY_COLORS``) and ``TERM`` is
+    ``dumb``, Rich uses 80 columns regardless of ``COLUMNS``, so a phrase can be split across
+    panel lines. ANSI styling is removed too, as for the benchmark CLI.
+    """
+    return " ".join(_RICH_BORDERS.sub(" ", strip_ansi(text)).split())
 
 
 def invoke(*args: str) -> Result:
@@ -83,6 +101,7 @@ def audio(make_audio: AudioFactory) -> Path:
 
 def test_transcribe_help_documents_options() -> None:
     result = invoke("transcribe", "--help")
+    help_text = rendered_text(result.stdout)
 
     assert result.exit_code == 0
     for option in (
@@ -99,7 +118,7 @@ def test_transcribe_help_documents_options() -> None:
         "--no-mlx-cache-limit",
         "small, medium; default: medium",
     ):
-        assert option in result.stdout
+        assert option in help_text
 
 
 @pytest.mark.parametrize(
@@ -148,7 +167,122 @@ def test_invalid_arguments_exit_2_without_stdout(
 
     assert result.exit_code == 2
     assert result.stdout == ""
-    assert message in result.stderr
+    assert message in rendered_text(result.stderr)
+    assert list(tmp_path.iterdir()) == []
+
+
+# --- Regression: Rich wrapping when a terminal is forced (CI run #36) ----------------------
+
+#: Multi-word phrases that a forced 80-column dumb terminal splits across panel lines.
+HELP_PHRASE = "small, medium; default: medium"
+ERROR_PHRASE = "reserved for benchmarking"
+
+
+def test_rendered_text_joins_wrapped_panel_lines_and_removes_styling() -> None:
+    wrapped = (
+        "╭─ Error ─────╮\n│ Model alias 'large-v3' is \x1b[1mreserved\x1b[0m for   │\n"
+        "│ benchmarking; production │\n╰─────────────╯\n"
+    )
+
+    assert rendered_text(wrapped) == (
+        "Error Model alias 'large-v3' is reserved for benchmarking; production"
+    )
+
+
+@pytest.mark.parametrize(
+    ("term", "dumb"),
+    [("dumb", True), ("xterm-256color", False)],
+    ids=["dumb-terminal-80-columns", "styled-terminal"],
+)
+def test_forced_terminal_output_is_checked_independently_of_wrapping_and_styling(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, term: str, dumb: bool
+) -> None:
+    """In-process reproduction: Typer forces a terminal, as with GITHUB_ACTIONS or FORCE_COLOR.
+
+    With TERM=dumb (the CLI test runner's setting) Rich ignores COLUMNS, uses 80 columns and
+    no styling: the CI failure. With a capable TERM it honours COLUMNS but adds ANSI styling.
+    """
+    monkeypatch.setattr("typer.rich_utils.FORCE_TERMINAL", True)
+    forced = CliRunner(env={"COLUMNS": "120", "TERM": term, "NO_COLOR": None})
+
+    help_result = forced.invoke(cli.app, ["transcribe", "--help"], prog_name=cli.PROG_NAME)
+    error = forced.invoke(
+        cli.app,
+        [
+            "transcribe",
+            str(tmp_path / "in.wav"),
+            "-o",
+            str(tmp_path / "o.json"),
+            "--model",
+            "large-v3",
+        ],
+        prog_name=cli.PROG_NAME,
+    )
+
+    # The condition is really reproduced.
+    width = max(len(line) for line in strip_ansi(help_result.stdout).splitlines())
+    assert width == (80 if dumb else 120)
+    assert (ANSI_SGR.search(help_result.stdout) is None) is dumb
+    if dumb:
+        assert HELP_PHRASE not in help_result.stdout
+        assert ERROR_PHRASE not in error.stderr
+    # The guarantees still hold and are checked on the rendered words.
+    assert help_result.exit_code == 0
+    assert HELP_PHRASE in rendered_text(help_result.stdout)
+    assert (error.exit_code, error.stdout) == (2, "")
+    assert ERROR_PHRASE in rendered_text(error.stderr)
+    assert "Invalid value for --model" in rendered_text(error.stderr)
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.subprocess
+@pytest.mark.parametrize(
+    ("colour_environment", "forced"),
+    [
+        ({}, False),
+        ({"GITHUB_ACTIONS": "true"}, True),
+        ({"FORCE_COLOR": "1"}, True),
+        ({"PY_COLORS": "1"}, True),
+    ],
+    ids=["plain", "github-actions", "force-color", "py-colors"],
+)
+def test_cli_text_is_readable_in_ci_like_terminal_environments(
+    tmp_path: Path, colour_environment: dict[str, str], forced: bool
+) -> None:
+    """End-to-end in a fresh interpreter, as CI runs it (Typer reads these at import)."""
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in COLOUR_VARIABLES and not key.startswith("_TYPER")
+    }
+    environment.update({"COLUMNS": "120", "TERM": "dumb", **colour_environment})
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, "-m", "audio_processor", *args],
+            capture_output=True,
+            text=True,
+            env=environment,
+            check=False,
+            timeout=60,
+        )
+
+    help_result = run("transcribe", "--help")
+    error = run(
+        "transcribe",
+        str(tmp_path / "in.wav"),
+        "-o",
+        str(tmp_path / "o.json"),
+        "--model",
+        "large-v3",
+    )
+
+    assert help_result.returncode == 0
+    assert HELP_PHRASE in rendered_text(help_result.stdout)
+    assert (error.returncode, error.stdout) == (2, "")
+    assert ERROR_PHRASE in rendered_text(error.stderr)
+    # The unnormalised check fails exactly when a dumb terminal is forced (the CI condition).
+    assert (HELP_PHRASE in help_result.stdout) is not forced
     assert list(tmp_path.iterdir()) == []
 
 
@@ -156,7 +290,7 @@ def test_missing_output_option_exits_2() -> None:
     result = invoke("transcribe", "in.wav")
 
     assert result.exit_code == 2
-    assert "--output" in result.stderr
+    assert "--output" in rendered_text(result.stderr)
 
 
 def test_model_options_are_passed_to_backend_factory(

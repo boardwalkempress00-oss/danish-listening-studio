@@ -21,14 +21,14 @@ Each environment has its own D1 database (`dls-<env>`), R2 bucket (`dls-<env>-me
 
 ## 2. Provision an environment (Terraform)
 
-On the owner's machine, with the tokens of the [onboarding guide](cloudflare-onboarding.md#7-create-the-api-tokens) in environment variables (never in files):
+On the owner's machine, with the credentials in `~/.config/danish-listening-studio/cloudflare.env` (see the [onboarding guide](cloudflare-onboarding.md#credential-file)). `scripts/infra/terraform.sh` loads them as environment variables without printing them:
 
 ```sh
-cd infrastructure/terraform/environments/dev            # test / prod
-cp backend.hcl.example backend.hcl                       # replace ACCOUNT_ID; git-ignored
-cp terraform.tfvars.example terraform.tfvars             # real values; git-ignored
-terraform init -backend-config=backend.hcl
-terraform plan -out=tfplan
+scripts/infra/terraform.sh check                         # names only: which credentials are set
+cp infrastructure/terraform/environments/dev/terraform.tfvars.example \
+   infrastructure/terraform/environments/dev/terraform.tfvars   # real values; git-ignored
+scripts/infra/terraform.sh dev init
+scripts/infra/terraform.sh dev plan -out=tfplan
 ```
 
 **Review the plan before applying.** It must:
@@ -37,9 +37,9 @@ terraform plan -out=tfplan
 - never destroy or replace a D1 database or R2 bucket (`prevent_destroy` stops this anyway).
 
 ```sh
-terraform apply tfplan
-terraform state pull | gpg --symmetric --output ~/dls-backups/dev-$(date +%F).tfstate.gpg   # encrypted backup
-node ../../../../scripts/deploy/configure-github.mjs dev   # copies outputs to GitHub; prints names only
+scripts/infra/terraform.sh dev apply tfplan
+scripts/infra/terraform.sh dev state pull | gpg --symmetric --output ~/dls-backups/dev-$(date +%F).tfstate.gpg
+node scripts/deploy/configure-github.mjs dev   # copies outputs to GitHub; prints names only
 ```
 
 If not done yet, set the deployment token with `gh secret set CLOUDFLARE_API_TOKEN --env dev`.
@@ -73,8 +73,8 @@ The workflow:
 The smoke test runs automatically. To run it by hand, use the monitor token from `terraform output`:
 
 ```sh
-export DLS_MONITOR_CLIENT_ID=$(terraform output -raw monitor_service_token_client_id)
-read -rs DLS_MONITOR_CLIENT_SECRET && export DLS_MONITOR_CLIENT_SECRET
+export DLS_MONITOR_CLIENT_ID=$(scripts/infra/terraform.sh dev output -raw monitor_service_token_client_id)
+export DLS_MONITOR_CLIENT_SECRET=$(scripts/infra/terraform.sh dev output -raw monitor_service_token_client_secret)   # not echoed
 node scripts/deploy/smoke.mjs --url https://<host> --environment dev
 ```
 
@@ -86,8 +86,8 @@ Manual checks after a first deployment:
 4. **Synthetic lessons (dev or test only):**
 
    ```sh
-   export DLS_ACCESS_CLIENT_ID=$(terraform output -raw uploader_service_token_client_id)
-   read -rs DLS_ACCESS_CLIENT_SECRET && export DLS_ACCESS_CLIENT_SECRET
+   export DLS_ACCESS_CLIENT_ID=$(scripts/infra/terraform.sh dev output -raw uploader_service_token_client_id)
+   export DLS_ACCESS_CLIENT_SECRET=$(scripts/infra/terraform.sh dev output -raw uploader_service_token_client_secret)
    node scripts/deploy/seed-synthetic.mjs --url https://<host>
    ```
 

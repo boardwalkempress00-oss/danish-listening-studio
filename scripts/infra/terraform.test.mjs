@@ -1,0 +1,108 @@
+// Tests scripts/infra/terraform.sh with a fake `terraform` and throwaway credential files.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT = fileURLToPath(new URL("./terraform.sh", import.meta.url));
+const ACCOUNT = "0123456789abcdef0123456789abcdef";
+const SECRET = "s3cr3t-value-that-must-never-appear";
+
+function setup(contents, { fileMode = 0o600, dirMode = 0o700 } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "dls-tf-"));
+  const dir = join(root, "config");
+  mkdirSync(dir);
+  const file = join(dir, "cloudflare.env");
+  writeFileSync(file, contents);
+  chmodSync(file, fileMode);
+  chmodSync(dir, dirMode);
+  // Fake terraform: records its arguments and which variables it received (names, and whether
+  // the secret value arrived intact), never the values themselves.
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const fake = join(bin, "terraform");
+  writeFileSync(
+    fake,
+    `#!/usr/bin/env bash
+{
+  echo "args=$*"
+  for name in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_ENDPOINT_URL_S3 TF_VAR_account_id CLOUDFLARE_API_TOKEN; do
+    if [[ -n "\${!name:-}" ]]; then echo "$name=set"; fi
+  done
+  [[ "\${AWS_SECRET_ACCESS_KEY:-}" == "${SECRET}" ]] && echo "secret=intact"
+  echo "endpoint=\${AWS_ENDPOINT_URL_S3:-}"
+} > "${root}/calls"
+`,
+  );
+  chmodSync(fake, 0o755);
+  return { root, file, bin };
+}
+
+function run({ file, bin }, args) {
+  return spawnSync("bash", [SCRIPT, ...args], {
+    encoding: "utf8",
+    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: "/nonexistent", DLS_CREDENTIALS_FILE: file },
+  });
+}
+
+const complete = (extra = "") => `# comment
+CLOUDFLARE_ACCOUNT_ID=${ACCOUNT}
+R2_S3_ENDPOINT=https://${ACCOUNT}.r2.cloudflarestorage.com/
+AWS_ACCESS_KEY_ID=key-id
+AWS_SECRET_ACCESS_KEY="${SECRET}"
+${extra}`;
+
+test("passes the credentials to terraform as environment variables only", () => {
+  const ctx = setup(complete("CLOUDFLARE_API_TOKEN=api-token\n"));
+  const result = run(ctx, ["dev", "plan", "-out=tfplan"]);
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(join(ctx.root, "calls"), "utf8");
+  assert.match(calls, /args=-chdir=.*environments\/dev plan -out=tfplan/);
+  for (const name of [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_ENDPOINT_URL_S3",
+    "TF_VAR_account_id",
+    "CLOUDFLARE_API_TOKEN",
+  ]) {
+    assert.match(calls, new RegExp(`${name}=set`));
+  }
+  assert.match(calls, /secret=intact/);
+  assert.match(calls, new RegExp(`endpoint=https://${ACCOUNT}.r2.cloudflarestorage.com\n`));
+  assert.equal(calls.includes("args=") && /args=.*s3cr3t/.test(calls), false);
+  assert.equal(`${result.stdout}${result.stderr}`.includes(SECRET), false);
+});
+
+test("check reports names, never values, and notes a missing provider token", () => {
+  const ctx = setup(complete("CLOUDFLARE_API_TOKEN=REPLACE_WITH_DLS_TERRAFORM_API_TOKEN\n"));
+  const result = run(ctx, ["check"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /CLOUDFLARE_API_TOKEN: missing/);
+  assert.equal(result.stdout.includes(SECRET), false);
+  assert.equal(result.stdout.includes("key-id"), false);
+});
+
+test("refuses unsafe or incomplete credential files", () => {
+  const cases = [
+    [setup(complete(), { fileMode: 0o644 }), /mode 600/],
+    [setup(complete(), { dirMode: 0o755 }), /mode 700/],
+    [setup(complete().replace("key-id", "REPLACE_WITH_R2_ACCESS_KEY_ID")), /AWS_ACCESS_KEY_ID/],
+    [setup(`${complete()}EVIL=$(touch /tmp/x)\n`), /unknown name EVIL/],
+    [setup(`${complete()}export FOO=1\n`), /expected NAME=value/],
+    [
+      setup(complete().replace(`https://${ACCOUNT}`, "https://ffffffffffffffffffffffffffffffff")),
+      /R2_S3_ENDPOINT/,
+    ],
+  ];
+  for (const [ctx, message] of cases) {
+    const result = run(ctx, ["dev", "plan"]);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, message);
+    assert.equal(result.stderr.includes(SECRET), false);
+  }
+  const bad = setup(complete());
+  assert.match(run(bad, ["staging", "plan"]).stderr, /usage/);
+});

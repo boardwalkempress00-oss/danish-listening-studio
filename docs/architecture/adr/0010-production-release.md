@@ -21,9 +21,10 @@ It runs for one person, on free tiers, from a public GitHub repository, so workf
    - The owner runs Terraform on their own machine.
    - GitHub Actions never holds infrastructure credentials or Terraform state.
 2. **Remote state in R2.**
-   - Each environment root uses the S3 backend against a private bucket `dls-terraform-state`, with key `<env>/terraform.tfstate`. The settings live in `backend.hcl`, copied from `backend.hcl.example` and git-ignored.
+   - Each environment root uses the S3 backend against a private bucket `dls-terraform-state`, with key `<env>/terraform.tfstate`. The non-secret settings are in each root's `versions.tf`.
    - State locking uses `use_lockfile`, which relies on R2's support for conditional `PutObject` (`If-None-Match`).
    - The bucket is created once in the dashboard and reached with an R2 token scoped to that one bucket (Object Read & Write).
+   - **Local credentials:** all Terraform credentials live in `~/.config/danish-listening-studio/cloudflare.env`, outside the repository, in a directory with mode 700 and a file with mode 600. `scripts/infra/terraform.sh` parses it (it never executes it) and refuses wrong permissions, unknown names, placeholders, an endpoint for another account, and a location inside a Git repository. It passes the values to Terraform as environment variables only (`AWS_*`, `AWS_ENDPOINT_URL_S3`, `TF_VAR_account_id`, `CLOUDFLARE_API_TOKEN`), never as arguments, and prints names only.
    - The state holds the service-token secrets, so the owner also keeps an encrypted backup, made with `terraform state pull` before each apply.
    - `prevent_destroy` guards the D1 database and the R2 media bucket.
 3. **Three credentials, each with one purpose:**
@@ -63,7 +64,16 @@ It runs for one person, on free tiers, from a public GitHub repository, so workf
    - **Daily check:** health and storage for each configured environment, with the monitor token. A failure makes GitHub email the owner.
    - **Logs:** Workers Logs (observability) keeps the structured request logs.
 9. **Cost safeguards:**
-   - The storage quotas add up to 9 GiB: dev 1 GiB, test 1 GiB, prod 7 GiB. That is below the 10 GB-month R2 free tier.
+   - **Storage budget.** The R2 free tier (10 GB-month of Standard storage) is shared by the whole account, and the owner's other buckets already use about 6.5 GB. The quotas are therefore 2.49 GiB (2.67 GB) in total:
+     - dev: 250 MiB;
+     - test: 250 MiB;
+     - prod: 2 GiB, about 35 hours of 128 kbit/s MP3.
+
+     That puts the planned total near 9.2 GB. The remaining headroom of about 0.8 GB covers the Terraform state (kilobytes) and growth elsewhere. Pending uploads count toward the quota at their declared size, and uploads are single requests rather than multipart, so abandoned uploads leave no unaccounted parts.
+   - **Not a guarantee of zero charges:**
+     - usage by other buckets is outside the app's control;
+     - the free tier is measured as a monthly average;
+     - operation counts and Cloudflare's prices can change.
    - The Worker refuses uploads above its quota (507), and monitoring warns at 80%.
    - The account stays on Workers Free, where exceeding a limit fails requests instead of billing.
    - Billing notifications in the dashboard are part of onboarding.
@@ -115,4 +125,4 @@ It runs for one person, on free tiers, from a public GitHub repository, so workf
 
 - More than one person needs to deploy: move Terraform to CI with OIDC-scoped credentials and a reviewed plan.
 - Offline memory problems on iPhone: implement and device-test service-worker range responses.
-- Storage needs beyond 9 GiB: raise the quotas consciously, with billing alerts, after the owner approves paid R2 usage.
+- Storage needs beyond the 2.49 GiB budget, or the other buckets grow: re-plan the quotas with the owner, with billing alerts, before approving paid R2 usage.

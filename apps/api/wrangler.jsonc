@@ -2,8 +2,9 @@
 // deployed environments are env.dev, env.test and env.prod. Resource IDs come from
 // `terraform output` (infrastructure/terraform); they are identifiers, not secrets. The REPLACE
 // placeholders are filled in at deployment by scripts/deploy/render-wrangler.mjs, never here.
-// Storage quotas (MAX_STORAGE_BYTES) add up to 9 GiB across dev (1), test (1) and prod (7), below
-// the account-wide R2 free tier of 10 GB-month.
+// Storage quotas (MAX_STORAGE_BYTES): dev 250 MiB, test 250 MiB, prod 2 GiB, 2.49 GiB (2.67 GB) in
+// total. The R2 free tier (10 GB-month) is shared with the account's other buckets, which already
+// hold about 6.5 GB; see ADR 0010 for the storage budget.
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
   "name": "dls-api-local",
@@ -66,7 +67,7 @@
         "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
-        "MAX_STORAGE_BYTES": "1073741824"
+        "MAX_STORAGE_BYTES": "262144000"
       }
     },
     "test": {
@@ -93,7 +94,7 @@
         "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
-        "MAX_STORAGE_BYTES": "1073741824"
+        "MAX_STORAGE_BYTES": "262144000"
       }
     },
     "prod": {
@@ -120,7 +121,7 @@
         "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
-        "MAX_STORAGE_BYTES": "7516192768"
+        "MAX_STORAGE_BYTES": "2147483648"
       }
     }
   }

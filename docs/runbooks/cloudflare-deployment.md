@@ -19,8 +19,8 @@ Lessons must first be completed by `audio-processor batch` ([bilingual batch run
 
 ```sh
 export DLS_API_URL=https://<app_hostname>
-export DLS_ACCESS_CLIENT_ID=$(terraform output -raw uploader_service_token_client_id)
-read -rs DLS_ACCESS_CLIENT_SECRET && export DLS_ACCESS_CLIENT_SECRET   # paste; not stored in history
+export DLS_ACCESS_CLIENT_ID=$(scripts/infra/terraform.sh <env> output -raw uploader_service_token_client_id)
+export DLS_ACCESS_CLIENT_SECRET=$(scripts/infra/terraform.sh <env> output -raw uploader_service_token_client_secret)   # not echoed
 audio-processor upload <audio files or folders> -o <batch output dir> --podcast "<name>"
 ```
 

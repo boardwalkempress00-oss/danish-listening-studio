@@ -62,7 +62,7 @@ function run(command, args, { input, cwd = ROOT } = {}) {
     stdio: ["pipe", "pipe", "inherit"],
   });
   if (result.status !== 0) {
-    throw new Error(`${command} ${args[0] ?? ""} failed`);
+    throw new Error(`${command} ${args.slice(0, 2).join(" ")} failed`);
   }
   return result.stdout;
 }
@@ -73,8 +73,10 @@ export function main(argv = process.argv.slice(2)) {
     throw new Error(`Usage: configure-github.mjs <${ENVIRONMENTS.join("|")}> [--dry-run]`);
   }
   const dryRun = argv.includes("--dry-run");
-  const dir = join(ROOT, "infrastructure/terraform/environments", environment);
-  const outputs = JSON.parse(run("terraform", [`-chdir=${dir}`, "output", "-json"]));
+  // Reads the remote state with the protected local credentials (scripts/infra/terraform.sh);
+  // the JSON, which includes sensitive outputs, goes straight into this process.
+  const wrapper = join(ROOT, "scripts/infra/terraform.sh");
+  const outputs = JSON.parse(run("bash", [wrapper, environment, "output", "-json"]));
   const settings = settingsFrom(environment, outputs);
   const apply = (target, { variables, secrets }) => {
     for (const [name, body] of Object.entries(variables)) {

@@ -2,7 +2,7 @@
 
 Local Python pipeline for Danish Listening Studio. It normalizes Danish audio with FFmpeg and, in later steps, will transcribe it with word-level timestamps, translate sentences to English and upload the results through the Workers API. See [ADR 0002](../../docs/architecture/adr/0002-local-ai-processing.md) and the [architecture overview](../../docs/architecture/overview.md).
 
-> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated and has been validated with one short real Danish recording. **No model is bundled**: it must be downloaded explicitly, and accuracy has not yet been measured against reference transcripts. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
+> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated. By default it uses Whisper Medium at a pinned, hash-verified revision with a 1024 MiB MLX cache limit, chosen from local benchmarks ([evaluation](../../docs/architecture/whisper-benchmark-evaluation.md), [ADR 0006](../../docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)). **No model is bundled**: it must be downloaded explicitly. Accuracy has been measured on 233 human-reviewed words only. There is no batch mode yet, and production memory and swap protection is a prerequisite for adding one. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
 
 | Item | Value |
 | --- | --- |
@@ -293,7 +293,7 @@ Both are multilingual Whisper models (`n_vocab` 51865) in float16. The registry'
 
 ### MLX cache limit
 
-During inference the MLX buffer-cache limit is set to **1024 MiB** by default. Benchmarks on a 16 GiB M3 showed that this keeps retained cache near 1 GiB on 57-minute audio without swap, at a cost of about 1–5% in speed.
+During inference the MLX buffer-cache limit is set to **1024 MiB** by default. Benchmarks on a 16 GiB M3 showed that this keeps retained cache near 1 GiB on 57-minute audio without swap growth. For Small on 6.6-minute audio it added 0.7% (warm) to 5.2% (cold) to the run time ([evaluation, section 10](../../docs/architecture/whisper-benchmark-evaluation.md#10-bounded-cache-experiments)). The limit bounds only the retained cache, **not** total process memory: peak MLX memory still grows with audio length.
 
 - `--mlx-cache-limit-mib MIB` sets another limit (1 to 65536). `--no-mlx-cache-limit` leaves the existing MLX setting unchanged. That is MLX's own default (about the device memory limit) unless other code in the process changed it, so it does **not** guarantee an unlimited cache. The two options cannot be combined (exit code 2).
 - The limit is applied immediately before inference, and the previous limit is restored afterwards: after success, after errors and after Ctrl-C.
@@ -339,7 +339,8 @@ After the one-time model download, transcription works fully offline. Setting `H
 
 ### Known limitations
 
-- **Limited real validation:** real inference has been run on one 59.5 s read-speech sample only (see [Transcription engine](../../docs/architecture/transcription-engine.md#6-measured-performance)). Accuracy has not been measured against reference transcripts. Automated tests use mocked backends and never load model weights. A [benchmark harness](#benchmarking) for comparing models now exists, but no benchmark results do.
+- **Limited real validation:** real inference has been benchmarked on one Mac with three recordings (59.5 s to 56.8 min), and accuracy rests on 233 human-reviewed words ([Whisper benchmark evaluation](../../docs/architecture/whisper-benchmark-evaluation.md)). Automated tests use mocked backends and never load model weights.
+- **Open transcript-quality risks:** a suspected, unverified omission of about 25 s by Medium in the 56.8-minute recording; about 3.6% zero-duration words in long audio; and outputs that can differ between processes ([evaluation, section 17](../../docs/architecture/whisper-benchmark-evaluation.md#17-prioritized-technical-debt)).
 - **Window-level metrics:** `avg_logprob`, `no_speech_probability` and `compression_ratio` are per 30-second decoding window and repeat across segments; they are not per-sentence confidence. Word `probability` is model confidence, not accuracy.
 - **Whole-file processing:** the entire preprocessed file is loaded into memory as float32 samples (about 230 MB per hour of audio, plus short-lived conversion copies and the model itself), and nothing is streamed or chunked.
 - **Machine-generated timing:** word timestamps come from Whisper's alignment and can be imprecise; `probability` values are model confidences, not accuracy guarantees.
@@ -347,12 +348,12 @@ After the one-time model download, transcription works fully offline. Setting `H
 - **Fixed options:** decoding settings such as temperature fallback and beam size use MLX Whisper's defaults and are not configurable yet.
 - **Process-global MLX cache limit:** see [MLX cache limit](#mlx-cache-limit). Unrelated MLX code in the same process is not coordinated with transcription.
 - **Verification on every run:** registered models are hashed each time a backend is prepared. There is no cached verification result yet.
-- **No memory or swap guard:** transcription does not monitor memory pressure or swap. That is planned before batch ingestion.
+- **No memory or swap guard:** transcription does not monitor memory pressure or swap. In the production smoke test, a Medium run on 59.5 s of audio coincided with 1,386 MiB of system swap growth (cause unverified). Resource protection is a mandatory prerequisite for batch ingestion ([evaluation, section 13](../../docs/architecture/whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)).
 - **Large dependency set:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which makes the extra large.
 
 ### Benchmarking
 
-`python -m audio_processor.benchmark` compares pinned, hash-verified MLX Whisper models on one audio file: timing, real-time factor, memory, timestamp validity, output consistency, and WER/CER against an optional human-verified reference. It runs offline and sequentially, never downloads models, enforces disk, memory-pressure and timeout limits, and writes private JSON reports to the git-ignored `data/benchmarks/`. It does not change production transcription. See the [Whisper benchmark runbook](../../docs/runbooks/whisper-benchmark.md).
+`python -m audio_processor.benchmark` compares pinned, hash-verified MLX Whisper models on one audio file: timing, real-time factor, memory, timestamp validity, output consistency, and WER/CER against an optional human-verified reference. It runs offline and sequentially, never downloads models, enforces disk, memory-pressure and timeout limits, and writes private JSON reports to the git-ignored `data/benchmarks/`. It does not change production transcription. See the [Whisper benchmark runbook](../../docs/runbooks/whisper-benchmark.md) for usage and the [Whisper benchmark evaluation](../../docs/architecture/whisper-benchmark-evaluation.md) for the results.
 
 ```bash
 uv sync --locked --extra mlx
@@ -465,12 +466,13 @@ tools/audio-processor/
 │   ├── public_transcript.py # public transcript contract: export, dumps, loads
 │   ├── pipeline.py        # transcribe_to_file(): end-to-end pipeline
 │   ├── safe_output.py     # atomic, non-overwriting output publication
-│   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon)
+│   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon), MLX cache limit
+│   ├── model_registry.py  # trusted model pins, SHA-256 checksums, production aliases, verification
 │   ├── benchmark/         # Whisper benchmark harness (python -m audio_processor.benchmark)
 │   │   ├── cli.py         # run, models, verify commands
 │   │   ├── runner.py      # preflight, sequential supervision, termination, reports
 │   │   ├── worker.py      # child process: integrity gate, offline guard, timed runs
-│   │   ├── integrity.py   # trusted model registry, SHA-256 verification
+│   │   ├── integrity.py   # re-exports the shared model registry
 │   │   ├── system.py      # macOS memory pressure, swap, disk, environment
 │   │   ├── text_metrics.py # Danish normalization, WER and CER
 │   │   ├── metrics.py     # measured / estimated / unavailable metric values
@@ -480,7 +482,10 @@ tools/audio-processor/
 └── tests/
     ├── conftest.py                       # synthetic audio fixtures, mocked FFprobe output
     ├── benchmark_support.py              # synthetic model snapshots, fake backends and probes
-    ├── test_benchmark_*.py               # benchmark harness (6 files)
+    ├── mlx_support.py                    # fake MLX Whisper and mlx.core, synthetic model registry
+    ├── test_benchmark_*.py               # benchmark harness (7 files)
+    ├── test_model_registry.py            # pins, production aliases, single source of checksums
+    ├── test_model_selection.py           # model resolution, verification, cache limit, lock
     ├── test_cli.py
     ├── test_cli_commands.py
     ├── test_cli_transcribe.py            # transcribe command (mocked backend)

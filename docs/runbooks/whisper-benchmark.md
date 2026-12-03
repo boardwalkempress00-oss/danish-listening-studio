@@ -2,9 +2,9 @@
 
 How to run the local Whisper benchmark harness (Step 3.9.2) safely and how to read its reports. The harness compares pinned, hash-verified MLX Whisper models on your own Danish audio, entirely offline, and writes a structured JSON report.
 
-> **Status:** the harness is implemented and tested (241 automated tests; synthetic models, fake backends and temporary Git repositories). Step 3.9.3A hardened evidence reporting, swap monitoring and thermal reporting (schema version 2); Step 3.9.4A added source provenance (schema version 3). The Whisper Small baseline is complete for the 59.5 s excerpt and the full 396.8 s episode; the episode's first attempt was stopped by the swap safeguard and the retry after a restart succeeded ([section 13](#13-controlled-retry-of-the-full-episode-dataset-m)). No model comparison or accuracy figures exist.
+> **Status:** the harness is implemented and tested (241 automated tests; synthetic models, fake backends and temporary Git repositories). Step 3.9.3A hardened evidence reporting, swap monitoring and thermal reporting (schema version 2); Step 3.9.4A added source provenance (schema version 3). The Whisper Small baseline is complete for the 59.5 s excerpt and the full 396.8 s episode; the episode's first attempt was stopped by the swap safeguard and the retry after a restart succeeded ([section 13](#13-controlled-retry-of-the-full-episode-dataset-m)). Steps 3.9.4–3.9.6 then compared all four models on three recordings and measured the MLX cache limit; the results, accuracy, report index and production decision are in the [Whisper benchmark evaluation](../architecture/whisper-benchmark-evaluation.md) and [ADR 0006](../architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md).
 
-Related documentation: [Transcription engine](../architecture/transcription-engine.md), [audio-processor CLI runbook](audio-processor-cli.md), [Testing strategy](../architecture/testing-strategy.md).
+Related documentation: [Whisper benchmark evaluation](../architecture/whisper-benchmark-evaluation.md), [Transcription engine](../architecture/transcription-engine.md), [audio-processor CLI runbook](audio-processor-cli.md), [Testing strategy](../architecture/testing-strategy.md).
 
 ## 1. Safety rules
 
@@ -49,7 +49,7 @@ All models are float16 MLX conversions of multilingual Whisper models. Hashes we
 | `large-v3-turbo` | `mlx-community/whisper-large-v3-turbo` | `a4aaeec0636e6fef84abdcbe3544cb2bf7e9f6fb` | `weights.safetensors` | 1.61 GB |
 | `large-v3` | `mlx-community/whisper-large-v3-mlx` | `49e6aa286ad60c14352c404340ded53710378a11` | `weights.npz` | 3.08 GB |
 
-`small` is the production default. The full hashes are in `src/audio_processor/benchmark/integrity.py`.
+`medium` is the production default and `small` the explicit fallback; `large-v3-turbo` and `large-v3` are for benchmarking only ([ADR 0006](../architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)). The full hashes are in the shared registry `src/audio_processor/model_registry.py`, re-exported by `benchmark/integrity.py`.
 
 **Downloading is your decision.** The harness never downloads anything. To add a model, download exactly the pinned files yourself. This is the only step that uses the network, and the four models together need about 6.7 GB:
 
@@ -231,7 +231,7 @@ Verifying Whisper Small takes about 0.2 s with a warm file cache.
 
 ## 9. MLX cache-limit experiment (M4)
 
-`--mlx-cache-limit-mib N` calls `mx.set_cache_limit(N MiB)` inside each benchmark worker before its runs. The report records the setting and whether it was applied, and the MLX cache memory after each run shows its effect. Production transcription never sets a cache limit. Compare runs with and without the option on the same audio before deciding whether production should set one.
+`--mlx-cache-limit-mib N` calls `mx.set_cache_limit(N MiB)` inside each benchmark worker before its runs. The report records the setting and whether it was applied, and the MLX cache memory after each run shows its effect. Benchmark workers create the production backend with its cache limit switched off (`mlx_cache_limit_mib=None`), so without this option a run measures MLX's own default. The experiment's results (1024 MiB on 6.6- and 56.8-minute audio) led to production's 1024 MiB default; see the [evaluation, section 10](../architecture/whisper-benchmark-evaluation.md#10-bounded-cache-experiments).
 
 ## 10. Smoke validation (Step 3.9.2)
 
@@ -277,7 +277,7 @@ One end-to-end run on the real platform, to validate the harness itself. **This 
 - **Normalization is simple by design:** numbers, compounds and spelling variants are not unified.
 - **One audio file per run:** batch or long-audio benchmarks run the command once per file.
 - **The reference declaration is trusted:** the harness cannot prove that a person verified the reference.
-- **Production M3 is not resolved:** see [section 8](#8-model-integrity-m3-benchmark-level).
+- **Verification-to-load race:** hashing and loading are separate file reads, in the benchmark and in production ([section 8](#8-model-integrity-m3-benchmark-level)).
 - **Swap is system-wide:** a `swap_growth` stop can be caused by other applications.
 - **Thermal readings are observations only:** they do not throttle or stop a run, and `pmset` warning levels are unavailable when its output is not recognized.
 - **Network evidence covers Python-level sockets only,** and only up to the worker's last progress write when it was stopped.

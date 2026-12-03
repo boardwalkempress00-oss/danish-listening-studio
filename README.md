@@ -85,8 +85,9 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 - [ADR 0003 — Monorepo](docs/architecture/adr/0003-monorepo.md)
 - [ADR 0004 — Environment isolation](docs/architecture/adr/0004-environment-isolation.md)
 - [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](docs/architecture/adr/0005-ci-quality-gate.md)
+- [ADR 0006 — Whisper model selection and bounded MLX cache](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)
 
-How the code is tested, and the CI quality gates for the Python processor, are described in [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md). The local transcription command line tool is documented in the [audio processor CLI runbook](docs/runbooks/audio-processor-cli.md), and the model benchmark harness in the [Whisper benchmark runbook](docs/runbooks/whisper-benchmark.md). The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
+How the code is tested, and the CI quality gates for the Python processor, are described in [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md). The local transcription command line tool is documented in the [audio processor CLI runbook](docs/runbooks/audio-processor-cli.md), and the model benchmark harness in the [Whisper benchmark runbook](docs/runbooks/whisper-benchmark.md). Benchmark results and the evidence for the production model choice are in the [Whisper benchmark evaluation](docs/architecture/whisper-benchmark-evaluation.md). The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
 
 CI and branch governance are documented in [docs/architecture/ci-governance.md](docs/architecture/ci-governance.md), with fixes for common failures in the [CI troubleshooting runbook](docs/runbooks/ci-troubleshooting.md).
 
@@ -137,7 +138,7 @@ Phases are sequential targets, not commitments to dates.
 | 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
 | 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | In progress: repository CI, Python CI and branch governance implemented; web and API tooling planned |
 | 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Planned |
-| 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Planned |
+| 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | In progress: preprocessing, single-file transcription (Whisper Medium, pinned and verified) and benchmarking implemented; production resource protection, batch mode and translation planned |
 | 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Planned |
 | 5. Web player | Synchronized playback, highlighting, sentence repeat, speed control | Planned |
 | 6. Offline PWA | Service worker, offline audio and transcript caching on iPhone | Planned |
@@ -162,12 +163,12 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | Engineering instructions (`CLAUDE.md`) | Implemented |
 | Monorepo directory layout and `.gitignore` | Implemented |
 | Project documentation and ADRs | Implemented (this documentation set) |
-| Application code (web, API, shared, processor) | Processor: audio preprocessing, transcription CLI and benchmark harness implemented ([README](tools/audio-processor/README.md)). Shared: transcript JSON Schema. Web and API: not started |
+| Application code (web, API, shared, processor) | Processor: audio preprocessing, transcription CLI (default model Whisper Medium, [ADR 0006](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)) and benchmark harness implemented ([README](tools/audio-processor/README.md)). Batch ingestion is blocked until production memory and swap protection exists ([evaluation](docs/architecture/whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)). Shared: transcript JSON Schema. Web and API: not started |
 | Infrastructure (Terraform) | Not started; no cloud resources provisioned |
 | CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
 | Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
 | Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. Web, API and deployment: not started |
-| Tests | Python processor: 661 tests, 100% line and branch coverage, run in CI ([testing strategy](docs/architecture/testing-strategy.md)); the 241 Step 3.9.2–3.9.4A benchmark tests have not run in CI yet. Web and API: none |
+| Tests | Python processor: 760 tests, 100% line and branch coverage, run in CI ([testing strategy](docs/architecture/testing-strategy.md)). Web and API: none |
 | Deployments | None |
 
 The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.

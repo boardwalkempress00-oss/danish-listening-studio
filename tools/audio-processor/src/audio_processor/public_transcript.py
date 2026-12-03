@@ -318,6 +318,16 @@ def check_schema_version(version: object) -> None:
         )
 
 
+def validate_data(data: dict[str, Any], label: str = "Transcript") -> PublicTranscript:
+    """Validate an already-parsed document (schema rules and relational invariants).
+
+    Raises:
+        UnsupportedSchemaVersionError, TranscriptContractError: As for :func:`loads`.
+    """
+    check_schema_version(data.get("schema_version"))
+    return _validate(data, label)
+
+
 def _validate(data: dict[str, Any], label: str) -> PublicTranscript:
     try:
         return PublicTranscript.model_validate(data)

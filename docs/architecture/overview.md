@@ -147,7 +147,7 @@ Key properties:
 
 1. **Transcription:** Whisper transcribes with the language fixed to Danish and word-level timestamps enabled.
 2. **Sentence segmentation:** words are grouped into sentences using punctuation and pause boundaries. The sentence is the unit for translation, highlighting of the English line, and repetition.
-3. **Translation:** each Danish sentence is translated by a local Danish→English model. The specific model has not been selected; selection is a separate approved task.
+3. **Translation:** each Danish transcript segment is translated by the local, pinned OPUS-MT model `Helsinki-NLP/opus-mt-tc-big-gmq-en` (CC-BY-4.0; [ADR 0007](adr/0007-local-translation-and-guarded-batch.md)). Segments are currently Whisper's segments; sentence segmentation is not implemented.
 4. **Alignment:** English is aligned at **sentence level** and inherits the start and end times of its Danish sentence. Word-level alignment between languages is out of scope.
 5. **Manifest:** a single versioned JSON document per lesson, validated against a schema in `packages/shared`, roughly:
 
@@ -226,7 +226,7 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 | Word timestamp drift | Highlighting slightly out of sync | Sentence-level fallback; tolerance in sync logic |
 | Local translation quality | Awkward or wrong English | Sentence-level context; record model identifier; reprocess when better models are approved |
 | Local hardware limits | Slow batches on CPU-only machines | Configurable model size; resumable, idempotent batches |
-| Memory exhaustion on the processing Mac | Swap growth and memory pressure during long transcriptions; the 1024 MiB MLX cache limit does not cap total memory | Production resource protection (preflight, pressure and swap monitoring, safe interruption) is a mandatory prerequisite for batch ingestion ([benchmark evaluation](whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)) |
+| Memory exhaustion on the processing Mac | Swap growth and memory pressure during long transcriptions; the 1024 MiB MLX cache limit does not cap total memory | `batch` runs each stage in a supervised child process with preflight, pressure, swap, disk and timeout limits ([ADR 0007](adr/0007-local-translation-and-guarded-batch.md)). Single-file commands are not guarded |
 | iOS PWA storage eviction and quotas | Offline lessons disappear | Persistent storage request; visible download state; easy re-download |
 | iOS media range handling in service workers | Offline playback or seeking fails | Early prototype on a real device; dedicated Playwright and manual tests |
 | Access session expiry while offline | Sync fails or redirects | Detect auth redirects; queue updates; re-auth flow |
@@ -243,6 +243,7 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [ADR 0004 — Environment isolation](adr/0004-environment-isolation.md)
 - [ADR 0005 — Parallel validation jobs with a single CI Quality Gate](adr/0005-ci-quality-gate.md)
 - [ADR 0006 — Whisper model selection and bounded MLX cache](adr/0006-whisper-model-selection-bounded-mlx-cache.md)
+- [ADR 0007 — Local translation model and guarded batch processing](adr/0007-local-translation-and-guarded-batch.md)
 
 ## Related documentation
 
@@ -251,5 +252,6 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [Whisper benchmark evaluation](whisper-benchmark-evaluation.md): model comparison, accuracy against human-reviewed references, long-audio and memory results, the production smoke test, and prioritized technical debt.
 - [Transcript data contract](transcript-data-contract.md): the versioned public transcript JSON format shared by the processor, API and frontend.
 - [Audio processor CLI runbook](../runbooks/audio-processor-cli.md): installing, running and troubleshooting `audio-processor transcribe` and `validate`.
+- [Bilingual batch runbook](../runbooks/bilingual-batch.md): the translation model download, `translate`, `batch`, resource protection and quality warnings.
 - [Testing strategy](testing-strategy.md): test inventory, markers, isolation guarantees, mutation testing and the CI quality gates for the Python processor.
 - [CI troubleshooting runbook](../runbooks/ci-troubleshooting.md): diagnosing CI and governance failures, including Python Quality, and the safe FFmpeg upgrade procedure.

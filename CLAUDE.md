@@ -60,8 +60,10 @@ Boundaries:
 ### Git workflow
 
 - Use conventional commits (`feat:`, `fix:`, `chore:`, `docs:`, `test:`, `refactor:`, `ci:`, `build:`).
-- Use feature branches and pull requests; never work directly on `main`.
-- **Do not commit, push, merge or deploy automatically.** Do these only when the user explicitly asks.
+- Use feature branches and pull requests; never commit directly to `main`.
+- Routine Git and GitHub operations are authorized without asking: create feature branches, commit, push, open pull requests, monitor CI, fix CI failures, and **squash-merge** a pull request once every required check passes and a review of the complete diff finds no blocking issue. Then verify post-merge CI on `main`, synchronize local `main` and delete the merged feature branch (local and remote).
+- Never bypass branch protection, force-push `main`, rewrite published history, disable or weaken quality gates, security scanning or tests to obtain a passing result.
+- **Deployment to production requires explicit user authorization.**
 
 ### Environments and deployment
 
@@ -84,11 +86,22 @@ Boundaries:
 
 ## Working agreement
 
-- Work on **one explicitly authorized task at a time**. Do not expand scope.
-- **Ask for approval before destructive operations** (deleting files, data, buckets, databases, branches; rewriting history; `terraform destroy`/replacement).
-- Do not create Cloudflare resources, GitHub repositories or other external resources unless the task explicitly authorizes it.
-- After each task, report:
-  1. Changed files
-  2. Verification results (commands run and outcomes)
-  3. Assumptions made
-  4. Unresolved issues or follow-ups
+The objective is a complete, reliable, usable application, delivered quickly. Work proceeds in functional **milestones** (see the README roadmap).
+
+- Implement each authorized milestone **end to end and autonomously**: plan briefly, implement, test, fix, document what matters, and complete the Git and CI lifecycle. Continue to the next task within the milestone without waiting for approval.
+- Make reasonable, reversible engineering decisions yourself and record important ones (ADRs for architecture, runbooks for operations, known limitations). Do not write learning exercises or lengthy per-step reports.
+- Run the commands you need yourself; do not ask the user to run commands you can run.
+- Prefer simple, maintainable solutions; reuse existing components; avoid unnecessary services, abstractions and frameworks.
+- Keep quality gates intact. Use small representative real-audio samples for integration checks; avoid full benchmark suites unless a decision needs them.
+- **Stop and ask only at these boundaries:**
+  - credentials or account access that cannot be obtained safely;
+  - creating billable cloud resources or changing billing settings;
+  - publicly exposing private audio or transcripts;
+  - destructive operations on user data (audio, transcripts, buckets, databases), history rewrites, `terraform destroy` or replacement;
+  - major irreversible architecture changes;
+  - model downloads that have not been authorized (report model, licence, size, revision, source and expected memory in one consolidated request, and continue independent work meanwhile);
+  - production deployment;
+  - genuine blockers that cannot be resolved autonomously.
+- Never upload private recordings or transcripts to external AI services.
+- Do not claim an unresolved issue is fixed.
+- Report at milestone completion only: status, delivered functionality, important decisions, test and CI results, PR and merge status, blockers and risks, required user actions, next milestone.

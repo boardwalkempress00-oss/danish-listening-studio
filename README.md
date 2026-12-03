@@ -23,9 +23,9 @@ All requirements are **planned**; none are implemented yet.
 | # | Requirement | Status |
 | --- | --- | --- |
 | FR1 | Import Danish audio files | Planned |
-| FR2 | Generate Danish transcripts with word-level timestamps | Planned |
-| FR3 | Generate English translations synchronized to Danish segments | Planned |
-| FR4 | Batch audio processing | Planned |
+| FR2 | Generate Danish transcripts with word-level timestamps | Implemented (local processor) |
+| FR3 | Generate English translations synchronized to Danish segments | Implemented (segment level, local OPUS-MT) |
+| FR4 | Batch audio processing | Implemented (guarded, idempotent, resumable) |
 | FR5 | Synchronized audio playback with transcript highlighting | Planned |
 | FR6 | Sentence repetition and playback speed adjustment | Planned |
 | FR7 | Offline listening on iPhone | Planned |
@@ -46,7 +46,7 @@ All requirements are **planned**; none are implemented yet.
 | CI/CD | GitHub Actions |
 | Testing | Pytest, Vitest, Playwright |
 
-The Python processor uses uv (with `uv.lock`), Ruff and mypy. The specific translation model and JavaScript package manager have not been selected yet.
+The Python processor uses uv (with `uv.lock`), Ruff and mypy. The translation model is OPUS-MT `opus-mt-tc-big-gmq-en` ([ADR 0007](docs/architecture/adr/0007-local-translation-and-guarded-batch.md)). The JavaScript package manager has not been selected yet.
 
 ## Architecture
 
@@ -101,7 +101,7 @@ CI and branch governance are documented in [docs/architecture/ci-governance.md](
 ├── packages/
 │   └── shared/              # Shared contracts: transcript JSON Schema (TypeScript types planned)
 ├── tools/
-│   └── audio-processor/     # Local Python pipeline: FFmpeg, Whisper, translation (planned)
+│   └── audio-processor/     # Local Python pipeline: FFmpeg, Whisper, translation, batch
 ├── infrastructure/
 │   └── terraform/           # Cloudflare infrastructure as code (planned)
 ├── .github/
@@ -138,7 +138,7 @@ Phases are sequential targets, not commitments to dates.
 | 0. Foundation | Engineering instructions, repository layout, ignore policy, documentation, ADRs | In progress |
 | 1. Tooling and CI | Package manager, lockfiles, linting, type-checking, test runners, CI quality gates | In progress: repository CI, Python CI and branch governance implemented; web and API tooling planned |
 | 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Planned |
-| 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | In progress: preprocessing, single-file transcription (Whisper Medium, pinned and verified) and benchmarking implemented; production resource protection, batch mode and translation planned |
+| 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Implemented (Milestone 1): transcription (Whisper Medium), local translation (OPUS-MT), guarded idempotent batch mode. Real-model translation smoke test pending the model download |
 | 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Planned |
 | 5. Web player | Synchronized playback, highlighting, sentence repeat, speed control | Planned |
 | 6. Offline PWA | Service worker, offline audio and transcript caching on iPhone | Planned |
@@ -163,12 +163,12 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | Engineering instructions (`CLAUDE.md`) | Implemented |
 | Monorepo directory layout and `.gitignore` | Implemented |
 | Project documentation and ADRs | Implemented (this documentation set) |
-| Application code (web, API, shared, processor) | Processor: audio preprocessing, transcription CLI (default model Whisper Medium, [ADR 0006](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)) and benchmark harness implemented ([README](tools/audio-processor/README.md)). Batch ingestion is blocked until production memory and swap protection exists ([evaluation](docs/architecture/whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)). Shared: transcript JSON Schema. Web and API: not started |
+| Application code (web, API, shared, processor) | Processor: audio preprocessing, transcription CLI (default model Whisper Medium, [ADR 0006](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)) and benchmark harness implemented ([README](tools/audio-processor/README.md)). Local translation and guarded batch processing produce bilingual lessons ([ADR 0007](docs/architecture/adr/0007-local-translation-and-guarded-batch.md), [runbook](docs/runbooks/bilingual-batch.md)). Shared: transcript JSON Schema. Web and API: not started |
 | Infrastructure (Terraform) | Not started; no cloud resources provisioned |
 | CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
 | Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
 | Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. Web, API and deployment: not started |
-| Tests | Python processor: 760 tests, 100% line and branch coverage, run in CI ([testing strategy](docs/architecture/testing-strategy.md)). Web and API: none |
+| Tests | Python processor: 888 tests, 100% line and branch coverage, run in CI ([testing strategy](docs/architecture/testing-strategy.md)). Web and API: none |
 | Deployments | None |
 
 The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.

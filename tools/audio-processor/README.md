@@ -1,8 +1,8 @@
 # Danish Audio Processor
 
-Local Python pipeline for Danish Listening Studio. It normalizes Danish audio with FFmpeg and, in later steps, will transcribe it with word-level timestamps, translate sentences to English and upload the results through the Workers API. See [ADR 0002](../../docs/architecture/adr/0002-local-ai-processing.md) and the [architecture overview](../../docs/architecture/overview.md).
+Local Python pipeline for Danish Listening Studio. It normalizes Danish audio with FFmpeg, transcribes it with word-level timestamps, translates each segment to English and, in a later milestone, will upload the results through the Workers API. See [ADR 0002](../../docs/architecture/adr/0002-local-ai-processing.md) and the [architecture overview](../../docs/architecture/overview.md).
 
-> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated. By default it uses Whisper Medium at a pinned, hash-verified revision with a 1024 MiB MLX cache limit, chosen from local benchmarks ([evaluation](../../docs/architecture/whisper-benchmark-evaluation.md), [ADR 0006](../../docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)). **No model is bundled**: it must be downloaded explicitly. Accuracy has been measured on 233 human-reviewed words only. There is no batch mode yet, and production memory and swap protection is a prerequisite for adding one. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). Translation is not implemented. All processing is local: audio, metadata and transcripts are never uploaded.
+> **Status:** audio inspection and preprocessing are implemented. A transcription engine with an optional MLX Whisper backend is integrated. By default it uses Whisper Medium at a pinned, hash-verified revision with a 1024 MiB MLX cache limit, chosen from local benchmarks ([evaluation](../../docs/architecture/whisper-benchmark-evaluation.md), [ADR 0006](../../docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)). **No model is bundled**: it must be downloaded explicitly. Accuracy has been measured on 233 human-reviewed words only. The `transcribe` command produces versioned public transcript JSON, and `validate` checks transcript files ([CLI runbook](../../docs/runbooks/audio-processor-cli.md)). `translate` adds English translations with the pinned, hash-verified OPUS-MT model, and `batch` turns folders of audio into bilingual lessons under memory and swap protection, idempotently and resumably ([bilingual batch runbook](../../docs/runbooks/bilingual-batch.md), [ADR 0007](../../docs/architecture/adr/0007-local-translation-and-guarded-batch.md)). All processing is local: audio, metadata and transcripts are never uploaded.
 
 | Item | Value |
 | --- | --- |
@@ -106,6 +106,27 @@ Word probabilities are model confidence, not measured accuracy.
 - **`validate`:** checks a transcript with the Python contract implementation, including timestamp relationships. The contract tests keep that implementation consistent with the canonical JSON Schema.
 
 Full option reference, summary format and troubleshooting: [Audio processor CLI runbook](../../docs/runbooks/audio-processor-cli.md).
+
+### Translate and batch
+
+Translation needs the `translate` extra and the explicitly downloaded OPUS-MT model ([runbook, section 2](../../docs/runbooks/bilingual-batch.md#2-explicit-model-downloads-once)):
+
+```bash
+uv sync --locked --extra mlx --extra translate
+uv run --locked --extra translate audio-processor translate lesson.da.json -o lesson.json
+uv run --locked --extra mlx --extra translate audio-processor batch ../../data/audio \
+  -o ../../data/transcripts
+```
+
+- **`translate`:** adds `translations.en` to every speech segment. Danish text, timestamps and words are unchanged.
+- **`batch`:**
+  - Writes `lessons/<lesson_id>/` (Danish transcript, bilingual transcript, manifest) and a report in `reports/`.
+  - Lessons are keyed by the audio's SHA-256, so completed lessons are skipped and an interrupted batch resumes.
+  - Each stage runs in a supervised, offline child process. Memory pressure, swap growth, disk space and a timeout are checked.
+  - The manifest records quality warnings: long gaps, sparse segments and zero-duration words.
+  - Exit codes: 0 completed, 1 failures or resource stop, 130 interrupted.
+
+Details: [Bilingual batch runbook](../../docs/runbooks/bilingual-batch.md).
 
 ### Exit codes
 
@@ -348,7 +369,8 @@ After the one-time model download, transcription works fully offline. Setting `H
 - **Fixed options:** decoding settings such as temperature fallback and beam size use MLX Whisper's defaults and are not configurable yet.
 - **Process-global MLX cache limit:** see [MLX cache limit](#mlx-cache-limit). Unrelated MLX code in the same process is not coordinated with transcription.
 - **Verification on every run:** registered models are hashed each time a backend is prepared. There is no cached verification result yet.
-- **No memory or swap guard:** transcription does not monitor memory pressure or swap. In the production smoke test, a Medium run on 59.5 s of audio coincided with 1,386 MiB of system swap growth (cause unverified). Resource protection is a mandatory prerequisite for batch ingestion ([evaluation, section 13](../../docs/architecture/whisper-benchmark-evaluation.md#13-prerequisite-production-resource-protection)).
+- **Memory and swap guard in `batch` only:** `batch` runs every model stage in a supervised process with preflight, memory-pressure, swap-growth, disk and timeout limits ([runbook, section 5](../../docs/runbooks/bilingual-batch.md#5-resource-protection)). The single-file `transcribe` and `translate` commands are not guarded.
+- **Translation:** segment-level only (no word alignment between languages). Quality on this project's audio has been checked only on a small sample. Translations must be attributed to OPUS-MT (CC-BY-4.0).
 - **Large dependency set:** `mlx-whisper` 0.4.3 was released in August 2025 and depends on PyTorch, which makes the extra large.
 
 ### Benchmarking
@@ -395,7 +417,7 @@ uv build                                     # build sdist and wheel into dist/
 Test selection with markers (a plain `pytest` run always selects everything):
 
 ```bash
-uv run --locked pytest -m "not ffmpeg and not subprocess and not mlx"   # fast unit tests (~0.5 s)
+uv run --locked pytest -m "not ffmpeg and not subprocess and not mlx and not translate"  # fast unit tests
 uv run --locked pytest -m "ffmpeg or subprocess or contract"            # integration and contract
 uv run --locked pytest -m security                                      # security regressions
 AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 uv run --locked pytest                 # fail if FFmpeg is missing (CI)
@@ -403,7 +425,7 @@ AUDIO_PROCESSOR_REQUIRE_FFMPEG=1 uv run --locked pytest                 # fail i
 
 - **No stored fixtures:** tests that need FFmpeg (marker `ffmpeg`) generate short synthetic sine-tone audio in pytest's temporary directories. They are skipped when FFmpeg is missing, unless `AUDIO_PROCESSOR_REQUIRE_FFMPEG=1` is set, which turns that into an error. No audio fixtures are stored in the repository.
 - **Mocked failure scenarios:** they use mocked subprocess responses and run without FFmpeg.
-- **Transcription tests:** they use mocked backends and fake `mlx_whisper`, `huggingface_hub` and `numpy` modules, so they need no model weights, GPU or network access, and run on Linux. One test (marker `mlx`) imports the real MLX Whisper package; it runs only when the `mlx` extra is installed on Apple Silicon.
+- **Transcription tests:** they use mocked backends and fake `mlx_whisper`, `huggingface_hub` and `numpy` modules, so they need no model weights, GPU or network access, and run on Linux. One test (marker `mlx`) imports the real MLX Whisper package; it runs only when the `mlx` extra is installed on Apple Silicon. Translation tests use fake `torch`, `transformers` and `sentencepiece` modules. Two tests (marker `translate`) build and run a tiny, randomly initialized Marian model with the real libraries; they need the `translate` extra on Apple Silicon. Batch tests run a scripted fake worker as a real child process.
 - **Session safeguards:**
   - Hugging Face access is offline and redirected to an empty temporary cache.
   - In-process network access is blocked.
@@ -423,7 +445,7 @@ Every pull request to `main` and every push to `main` runs the **Python Quality*
 Differences from a local run:
 
 - CI uses Python 3.12.13 and a **pinned, SHA-256-verified static FFmpeg 9.1** build, not a Homebrew or APT FFmpeg.
-- The `mlx` test is skipped on Linux (1 expected skip).
+- The `mlx` test, the two `translate` tests and two macOS-only system-probe tests are skipped on Linux (5 expected skips).
 - The JUnit and coverage reports are uploaded as the `python-test-reports` artifact for 7 days, including when tests fail.
 
 Typical duration is 30–35 s. Details: [CI governance](../../docs/architecture/ci-governance.md#3-python-quality-job). Troubleshooting: [CI runbook, section 10](../../docs/runbooks/ci-troubleshooting.md#10-python-quality-failures).
@@ -433,6 +455,7 @@ Typical duration is 30–35 s. Details: [CI governance](../../docs/architecture/
 - **Runtime** (`[project.dependencies]`): Pydantic, Typer.
 - **Development** (`[dependency-groups].dev`, installed by `uv sync` by default): pytest, pytest-cov, Ruff, mypy, and `jsonschema` with `types-jsonschema` (a standards-compliant Draft 2020-12 validator, used only by the contract tests).
 - **Optional** (`[project.optional-dependencies].mlx`, Apple Silicon only): `mlx-whisper`, `huggingface-hub`, `numpy`.
+- **Optional** (`[project.optional-dependencies].translate`, Apple Silicon only): `transformers` (Marian model and tokenizer), `sentencepiece` (the model's tokenizer) and `torch` (inference on MPS or CPU, already required by `mlx-whisper`).
 - **System:** FFmpeg (`ffmpeg`, `ffprobe`).
 
 `pyproject.toml` declares compatible version ranges; `uv.lock` records the exact resolved versions for all supported platforms. To change dependencies:
@@ -455,7 +478,7 @@ tools/audio-processor/
 ├── src/audio_processor/
 │   ├── __init__.py        # version from package metadata
 │   ├── __main__.py        # python -m audio_processor
-│   ├── cli.py             # Typer application: inspect, preprocess
+│   ├── cli.py             # Typer application: inspect, preprocess, transcribe, validate, translate, batch
 │   ├── errors.py          # exception hierarchy
 │   ├── ffmpeg.py          # safe FFmpeg/FFprobe invocation, path redaction
 │   ├── models.py          # Pydantic metadata models
@@ -468,6 +491,11 @@ tools/audio-processor/
 │   ├── safe_output.py     # atomic, non-overwriting output publication
 │   ├── mlx_backend.py     # MLX Whisper adapter (optional, Apple Silicon), MLX cache limit
 │   ├── model_registry.py  # trusted model pins, SHA-256 checksums, production aliases, verification
+│   ├── translation.py     # translation protocol, translate_transcript() (backend-independent)
+│   ├── marian_backend.py  # pinned OPUS-MT adapter (optional, Apple Silicon), offline loading
+│   ├── resources.py       # resource guard: preflight, monitoring, supervised stage processes
+│   ├── batch.py           # batch runner: lesson identity, idempotency, retries, manifests, reports
+│   ├── batch_worker.py    # child process for one transcribe or translate stage
 │   ├── benchmark/         # Whisper benchmark harness (python -m audio_processor.benchmark)
 │   │   ├── cli.py         # run, models, verify commands
 │   │   ├── runner.py      # preflight, sequential supervision, termination, reports
@@ -490,6 +518,12 @@ tools/audio-processor/
     ├── test_cli_commands.py
     ├── test_cli_transcribe.py            # transcribe command (mocked backend)
     ├── test_cli_validate.py              # validate command
+    ├── test_cli_bilingual.py             # translate and batch commands
+    ├── test_translation.py               # translation domain logic
+    ├── test_marian_backend.py            # OPUS-MT adapter with fake modules; tiny real model (translate marker)
+    ├── test_resources.py                 # resource guard and supervised processes
+    ├── test_batch.py                     # batch runner with a scripted fake worker
+    ├── test_batch_worker.py              # stage worker
     ├── test_pipeline.py
     ├── test_safe_output.py
     ├── test_ffmpeg_and_models.py

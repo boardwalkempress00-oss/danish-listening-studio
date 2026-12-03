@@ -111,3 +111,23 @@ class ModelIntegrityError(TranscriptionError):
 
 class UntrustedModelError(BackendConfigurationError):
     """The requested model is not registered, or its alias is not allowed in this context."""
+
+
+class TranslationError(AudioProcessingError):
+    """Translating a transcript failed."""
+
+
+class TranslationOutputError(TranslationError):
+    """The translation backend returned output that cannot be used (count or empty text)."""
+
+
+class ResourceLimitError(AudioProcessingError):
+    """The machine does not have the memory headroom to start or continue processing safely.
+
+    ``reason`` is a stable machine-readable code such as ``memory_pressure`` or
+    ``swap_growth``.
+    """
+
+    def __init__(self, message: str, *, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason

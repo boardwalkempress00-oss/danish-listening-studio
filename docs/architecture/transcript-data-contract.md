@@ -107,7 +107,7 @@ A synthetic document, compacted for readability; it has the same content as the 
 | `transcription.model_revision` | Pinned revision for repository models; `null` when not applicable |
 | `segment.id` | Sequential, equal to the array position. Whisper's internal segment numbers are not exported |
 | `word.probability` | The recognition model's confidence for the word, or `null`. **It is not measured transcription accuracy.** Wrong words can have high probability and correct words low probability. It may be used to highlight words worth reviewing, never presented as correctness |
-| `translations` | Reserved for the translation engine. Keys are target language codes, which must differ from `language`. Always present; empty in transcripts produced today |
+| `translations` | Reserved for the translation engine. Keys are target language codes, which must differ from `language`. Always present. Empty in output from `transcribe`; `translate` and `batch` fill `en` for every segment that contains speech ([ADR 0007](adr/0007-local-translation-and-guarded-batch.md)) |
 
 ## 4. Public contract versus internal details
 
@@ -211,7 +211,7 @@ The contract uses semantic versioning in `schema_version`.
 
 **Schema files:** each major version has its own file (`transcript.v1.schema.json`), and within a major version the file is updated in place with its pattern widened to accept the new minor versions. No migrations are defined yet; a migration is written only when an actual version 2 exists.
 
-**Translations:** the `translations` map exists from 1.0.0 and is empty. Producing translations requires no schema change. Additional per-translation metadata (for example the translation model) would be added as a minor version with new properties on the translation object.
+**Translations:** the `translations` map exists from 1.0.0. Since Milestone 1, `translate` and `batch` fill it with `en` translations, with no schema change. The translation model and revision are recorded in the lesson manifest, not in the transcript. Additional per-translation metadata (for example the translation model) would be added as a minor version with new properties on the translation object.
 
 ## 10. Sharing the contract across languages
 

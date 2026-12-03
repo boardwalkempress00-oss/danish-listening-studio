@@ -102,7 +102,17 @@ Manual checks after a first deployment:
    node scripts/deploy/seed-synthetic.mjs --url https://<host>
    ```
 
-5. On an iPhone, follow the [PWA runbook](pwa-iphone.md).
+5. **Live security and PWA check** (both service tokens; one refused write, nothing stored):
+
+   ```sh
+   export DLS_UPLOADER_CLIENT_ID=… DLS_UPLOADER_CLIENT_SECRET=…   # from terraform output, not echoed
+   export DLS_MONITOR_CLIENT_ID=… DLS_MONITOR_CLIENT_SECRET=…
+   export CLOUDFLARE_ACCOUNT_ID=…                                  # optional: R2 endpoint probe
+   node scripts/deploy/live-check.mjs --url https://<host> --lesson <id of a ready lesson>
+   ```
+
+   It checks that anonymous and forged requests never reach the app, the monitor and uploader permission matrices, the cross-site write guard, the per-file size limit (413), R2 privacy, and the app shell, manifest, service worker, icons and security headers. The first synthetic lesson's ID is `e5faa9f0ffb2884a3e17b4bd54207a78`.
+6. On an iPhone, follow the [PWA runbook](pwa-iphone.md).
 
 ## 5. Upload real lessons (prod, after approval)
 

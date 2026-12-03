@@ -18,10 +18,10 @@ Dashboard labels change from time to time. If a label differs, use the nearest e
 | 4 | [Zero Trust team domain and One-time PIN](#4-zero-trust-team-domain-and-one-time-pin) | Owner | Done (`danish-listening-studio.cloudflareaccess.com`, One-time PIN enabled) |
 | 5 | [Hostnames](#5-hostnames): workers.dev, kept separate from your other domains | Decided | `dls-api-<env>.<subdomain>.workers.dev` |
 | 6 | [Terraform API token `dls-terraform`](#6-terraform-api-token-dls-terraform) into the credential file | Owner | Done (verified active) |
-| 7 | [Billing and usage notifications](#7-billing-and-usage-notifications) | Owner | Open |
-| 8 | [Deployment token `dls-deploy`](#8-deployment-token-dls-deploy) into the credential file | Owner | Open; Claude copies it to GitHub |
+| 7 | [Billing and usage notifications](#7-billing-and-usage-notifications) | Owner | Done |
+| 8 | [Deployment token `dls-deploy`](#8-deployment-token-dls-deploy) into the credential file | Owner | Done; checked with `verify-deploy-token` and copied to GitHub `dev` |
 | 9 | Status check, `terraform.tfvars`, `plan` for DEV; review | Claude, then the owner approves | Done: plan approved and applied 2026-12-03 (9 resources); `verify dev` passes; no drift; state backed up; GitHub `dev` environment configured |
-| 10 | First DEV deployment | Owner approves, Claude runs | Waiting for steps 7–8 and approval |
+| 10 | First DEV deployment | Owner approves, Claude runs | Done 2026-12-03: `https://dls-api-dev.<subdomain>.workers.dev`; Access enforced; live check 50/50; synthetic lessons; daily monitoring on |
 
 ## Credential file
 

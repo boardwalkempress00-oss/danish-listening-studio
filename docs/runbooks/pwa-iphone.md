@@ -18,6 +18,13 @@ The PWA needs HTTPS, so testing on an iPhone requires a deployed environment beh
 | Background playback with the screen locked | No (iOS only) | Checklist below |
 | Safari storage eviction | No | Observe over weeks |
 
+Against the deployed DEV environment, `scripts/deploy/live-check.mjs` and an iPhone-sized Chromium run (2026-12-03) confirmed:
+
+- Access blocks every anonymous request, including the manifest and service worker;
+- the manifest, icons and security headers are served;
+- the service worker activates and precaches the shell;
+- the app reopens offline.
+
 Automated browser tests do not prove iOS behaviour. Only the physical checks below do.
 
 ## Install

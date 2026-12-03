@@ -77,7 +77,8 @@ export async function checkOnce({ url, environment, version, credentials, fetch 
 
 /** Retries `checkOnce` until it passes or the attempts run out. */
 export async function smoke(options) {
-  const { attempts = 10, delayMs = 6_000, log = console.log } = options;
+  // About 3 minutes: a new custom domain needs time for its certificate and routing.
+  const { attempts = 20, delayMs = 9_000, log = console.log } = options;
   let last;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {

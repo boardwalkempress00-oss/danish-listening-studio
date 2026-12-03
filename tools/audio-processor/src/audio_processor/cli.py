@@ -6,6 +6,8 @@ Commands:
 - ``preprocess``: convert audio to mono, 16 kHz, signed 16-bit PCM WAV.
 - ``transcribe``: transcribe Danish audio into a public transcript JSON file.
 - ``validate``: validate a transcript JSON file against the public contract.
+- ``translate``: add English segment translations to a Danish transcript (local model).
+- ``batch``: transcribe and translate many audio files into lessons, safely and idempotently.
 
 Exit codes: 0 success; 1 processing or validation failure; 2 invalid arguments;
 130 interrupted (Ctrl-C), after temporary files have been removed.
@@ -26,11 +28,14 @@ import typer
 from pydantic import BaseModel, ConfigDict
 
 from audio_processor import __version__
+from audio_processor.batch import REPORTS_DIR, BatchOptions, BatchRunner, discover_inputs
 from audio_processor.errors import (
     AudioProcessingError,
     BackendConfigurationError,
     InputFileError,
+    TranscriptContractError,
 )
+from audio_processor.marian_backend import MarianTranslationBackend
 from audio_processor.mlx_backend import (
     DEFAULT_MLX_CACHE_LIMIT_MIB,
     MAX_MLX_CACHE_LIMIT_MIB,
@@ -41,8 +46,10 @@ from audio_processor.model_registry import DEFAULT_MODEL_ALIAS, production_alias
 from audio_processor.models import AudioMetadata
 from audio_processor.pipeline import transcribe_to_file
 from audio_processor.preprocessing import SUPPORTED_EXTENSIONS, preprocess_audio, probe_audio
-from audio_processor.public_transcript import PublicTranscript, loads, split_model_id
+from audio_processor.public_transcript import PublicTranscript, dumps, loads, split_model_id
+from audio_processor.safe_output import validate_new_output_path, write_new_file
 from audio_processor.transcription import TranscriptionBackend
+from audio_processor.translation import translate_transcript
 
 PROG_NAME = "audio-processor"
 EXIT_PROCESSING_ERROR = 1
@@ -233,6 +240,21 @@ class _TimestampSummary(BaseModel):
     normalization_actions_applied: int
 
 
+class _TranslationSummary(BaseModel):
+    """Translation fields of the summary (optional addition to version 1)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    backend: str
+    model: str
+    model_revision: str | None
+    integrity: str
+    device: str | None
+    target_language: str
+    segments_translated: int
+    segments_skipped: int
+
+
 class _ErrorSummary(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -246,7 +268,7 @@ class CommandSummary(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     summary_version: Literal[1] = SUMMARY_VERSION
-    command: Literal["transcribe", "validate"]
+    command: Literal["transcribe", "validate", "translate"]
     status: Literal["succeeded", "failed", "interrupted", "valid", "invalid"]
     input: str
     output: str | None = None
@@ -254,6 +276,7 @@ class CommandSummary(BaseModel):
     transcript: _TranscriptSummary | None = None
     model: _ModelSummary | None = None
     timestamps: _TimestampSummary | None = None
+    translation: _TranslationSummary | None = None
     error: _ErrorSummary | None = None
 
 
@@ -606,6 +629,222 @@ def validate_command(
         _emit_json(CommandSummary(**base, status="valid", transcript=details))
     elif not quiet:
         typer.echo("\n".join([f"Valid transcript {input_path.name}", *_summary_lines(details)]))
+
+
+class Device(StrEnum):
+    AUTO = "auto"
+    CPU = "cpu"
+    MPS = "mps"
+
+
+_TRANSLATION_MODEL_PATH_HELP = (
+    "Local translation model directory instead of the pinned, verified model (reported as "
+    "unverified)."
+)
+
+
+@app.command("translate")
+def translate_command(
+    input_path: Annotated[
+        Path, typer.Argument(metavar="INPUT", help="Danish transcript JSON file.")
+    ],
+    output_path: Annotated[
+        Path,
+        typer.Option(
+            "--output",
+            "-o",
+            metavar="OUTPUT",
+            help="Destination .json file. Must not exist; its directory must exist.",
+        ),
+    ],
+    translation_model_path: Annotated[
+        Path | None,
+        typer.Option("--translation-model-path", metavar="DIR", help=_TRANSLATION_MODEL_PATH_HELP),
+    ] = None,
+    device: Annotated[
+        Device, typer.Option("--device", help="auto (Apple GPU if available), cpu or mps.")
+    ] = Device.AUTO,
+    quiet: Annotated[
+        bool, typer.Option("--quiet", "-q", help="Suppress progress and the summary text.")
+    ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print a machine-readable JSON summary to stdout.")
+    ] = False,
+) -> None:
+    """Add English translations to every speech segment of a Danish transcript.
+
+    Danish text, timestamps and words are kept unchanged; each segment's translation is
+    stored under "en". Runs offline with the pinned, SHA-256-verified OPUS-MT model.
+    """
+    base: dict[str, Any] = {"command": "translate", "input": input_path.name}
+    started = time.perf_counter()
+    backend = MarianTranslationBackend(model_path=translation_model_path, device=device.value)
+    try:
+        validate_new_output_path(output_path, suffix=".json", inputs=(input_path,))
+        if not input_path.is_file():
+            raise InputFileError(f"Transcript file not found: {input_path.name}")
+        source = loads(input_path.read_bytes())
+        _progress("Loading translation model (offline)...", quiet=quiet)
+        backend.prepare()
+        _progress(f"Translating {len(source.segments)} segments...", quiet=quiet)
+        translated, outcome = translate_transcript(source, backend)
+        payload = dumps(translated).encode("utf-8")
+
+        def verify(written: bytes) -> None:
+            if loads(written) != translated:
+                raise TranscriptContractError("Written transcript does not match.")
+
+        write_new_file(output_path, payload, validate=verify)
+    except AudioProcessingError as error:
+        typer.echo(f"Error: {error}", err=True)
+        if as_json:
+            _emit_json(
+                CommandSummary(
+                    **base,
+                    status="failed",
+                    processing_seconds=round(time.perf_counter() - started, 3),
+                    error=_error_summary(error, str(error)),
+                )
+            )
+        raise typer.Exit(code=EXIT_PROCESSING_ERROR) from error
+
+    translation = _TranslationSummary(
+        backend=backend.name,
+        model=backend.model_repo,
+        model_revision=backend.model_revision,
+        integrity=backend.integrity,
+        device=backend.device,
+        target_language=outcome.target_language,
+        segments_translated=outcome.segments_translated,
+        segments_skipped=outcome.segments_skipped,
+    )
+    seconds = round(time.perf_counter() - started, 3)
+    if as_json:
+        _emit_json(
+            CommandSummary(
+                **base,
+                status="succeeded",
+                output=output_path.name,
+                processing_seconds=seconds,
+                transcript=_transcript_summary(translated),
+                translation=translation,
+            )
+        )
+    elif not quiet:
+        typer.echo(
+            "\n".join(
+                [
+                    f"Translated transcript written to {output_path.name}",
+                    f"  Segments translated: {outcome.segments_translated} "
+                    f"(skipped without speech: {outcome.segments_skipped})",
+                    f"  Model:             {translation.model} @ "
+                    f"{(translation.model_revision or 'local')[:12]}",
+                    f"  Model integrity:   {translation.integrity}",
+                    f"  Device:            {translation.device}",
+                    f"  Processing time:   {seconds:.1f} s",
+                ]
+            )
+        )
+
+
+@app.command("batch")
+def batch_command(
+    inputs: Annotated[
+        list[Path],
+        typer.Argument(metavar="INPUT...", help=f"Audio files and/or directories ({_SUPPORTED})."),
+    ],
+    output_dir: Annotated[
+        Path,
+        typer.Option(
+            "--output-dir",
+            "-o",
+            metavar="DIR",
+            help="Existing lesson output directory (outside the repository or Git-ignored, "
+            "for example data/transcripts).",
+        ),
+    ],
+    recursive: Annotated[
+        bool, typer.Option("--recursive", "-r", help="Search directories recursively.")
+    ] = False,
+    no_translate: Annotated[
+        bool, typer.Option("--no-translate", help="Produce Danish transcripts only.")
+    ] = False,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", help=f"Whisper model alias ({_ALIASES}) or owner/name."),
+    ] = None,
+    mlx_cache_limit_mib: Annotated[
+        int | None,
+        typer.Option(
+            "--mlx-cache-limit-mib",
+            min=1,
+            max=MAX_MLX_CACHE_LIMIT_MIB,
+            help=f"MLX buffer-cache limit (default {DEFAULT_MLX_CACHE_LIMIT_MIB}).",
+        ),
+    ] = None,
+    translation_model_path: Annotated[
+        Path | None,
+        typer.Option("--translation-model-path", metavar="DIR", help=_TRANSLATION_MODEL_PATH_HELP),
+    ] = None,
+    device: Annotated[
+        Device, typer.Option("--device", help="Translation device: auto, cpu or mps.")
+    ] = Device.AUTO,
+    quiet: Annotated[
+        bool, typer.Option("--quiet", "-q", help="Suppress progress and the summary text.")
+    ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Print the batch report as JSON to stdout.")
+    ] = False,
+) -> None:
+    """Transcribe (and translate) many audio files into lessons.
+
+    Each recording is identified by the SHA-256 of its bytes: completed lessons are skipped,
+    duplicates are processed once, and an interrupted batch resumes where it stopped.
+    Every model stage runs in a supervised process under memory and swap protection; the
+    batch stops safely when the system is under memory stress.
+    """
+    try:
+        files = discover_inputs(inputs, recursive=recursive)
+        if not files:
+            raise InputFileError("No supported audio files found.")
+        options = BatchOptions(
+            output_dir=output_dir,
+            translate=not no_translate,
+            model=model,
+            mlx_cache_limit_mib=_cache_limit(mlx_cache_limit_mib, unchanged=False),
+            translation_model_path=translation_model_path,
+            translation_device=device.value,
+        )
+        runner = BatchRunner(options, progress=lambda message: _progress(message, quiet=quiet))
+        _progress(f"Processing {len(files)} file(s) into {output_dir.name}/", quiet=quiet)
+        report, report_path = runner.run(files)
+    except AudioProcessingError as error:
+        typer.echo(f"Error: {error}", err=True)
+        raise typer.Exit(code=EXIT_PROCESSING_ERROR) from error
+    except KeyboardInterrupt as error:
+        typer.echo("Interrupted; nothing partial was published.", err=True)
+        raise typer.Exit(code=EXIT_INTERRUPTED) from error
+
+    counts = report.counts()
+    if as_json:
+        document = {
+            **report.model_dump(mode="json"),
+            "counts": counts,
+            "report_file": f"{REPORTS_DIR}/{report_path.name}",
+        }
+        typer.echo(json.dumps(document, ensure_ascii=False, sort_keys=True))
+    elif not quiet:
+        typer.echo(
+            f"Batch {report.status}: "
+            + ", ".join(f"{count} {name.replace('_', ' ')}" for name, count in counts.items())
+        )
+        if report.stop_detail:
+            typer.echo(f"Stopped: {report.stop_detail}")
+        typer.echo(f"Report: {REPORTS_DIR}/{report_path.name}")
+    if report.stop_reason == "interrupted":
+        raise typer.Exit(code=EXIT_INTERRUPTED)
+    if report.status != "completed":
+        raise typer.Exit(code=EXIT_PROCESSING_ERROR)
 
 
 def main() -> None:

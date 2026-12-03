@@ -2,6 +2,8 @@
 
 How the audio processor is tested, how tests are organized and isolated, and which quality gates CI enforces.
 
+> **Status (Milestone 1, 2026-12-03):** 889 automated tests with 100% line and branch coverage. Milestone 1 added 129 tests for translation, the OPUS-MT adapter, the resource guard, batch processing and the `translate` and `batch` commands. Locally on macOS arm64 with the `mlx` and `translate` extras, all 889 pass. On Linux CI, 5 skips are expected: the `mlx` test, the 2 `translate` tests and the 2 macOS-only system-probe checks.
+>
 > **Status (Step 3.9.6E.3A, 2026-12-03):** 760 automated tests with 100% line and branch coverage ([section 2](#2-test-inventory)). Locally on macOS arm64: 759 passed and 1 expected skip (the `mlx` test without the extra); with the extra, 760 passed. The suite, including the benchmark-harness and model-selection tests, passed in CI on pull request #13; on Linux CI, 3 skips are expected: the `mlx` test and the macOS-only memory-pressure and thermal-state checks.
 >
 > **Status (Step 3.9.4A, local, 2026-12-02):** 661 automated tests; Steps 3.9.2–3.9.4A added 241 benchmark-harness tests.
@@ -17,13 +19,14 @@ Related: [CI architecture and repository governance](ci-governance.md), [Transcr
                     │ Manual real-model E2E          │  real MLX inference on a private
                     │ (Steps 3.3B–3.6A, not in CI)   │  Danish sample; never automated
                     ├───────────────────────────────┤
-                    │ Platform-specific: mlx (1)     │  Apple Silicon + MLX extra only
+                    │ Platform-specific: mlx (1),    │  Apple Silicon + extras only
+                    │ translate (2)                  │
                     ├───────────────────────────────┤
                     │ Integration: ffmpeg (97),      │  real FFmpeg on synthetic audio,
-                    │ subprocess (55; 14 also ffmpeg)│  child Python interpreters
+                    │ subprocess (86; 14 also ffmpeg)│  child Python interpreters
                     ├───────────────────────────────┤
-                    │ Unit (621), including contract │  pure Python, fakes, no external
-                    │ (72) and most security (108)   │  tools; about 1.3 s
+                    │ Unit (717), including contract │  pure Python, fakes, no external
+                    │ (72) and most security (116)   │  tools; a few seconds
                     └───────────────────────────────┘
 ```
 
@@ -63,23 +66,30 @@ Counts are actual collected test cases (parametrized cases counted individually)
 | `test_benchmark_runner.py` | 72 | Unit and integration (22 FFmpeg, 22 subprocess): preflight, supervision, termination, worker evidence, worker and session swap limits, thermal reporting, provenance in reports, report compatibility, reports end to end |
 | `test_benchmark_provenance.py` | 21 | Subprocess (Git in isolated temporary repositories), 1 security: clean, dirty and untracked sources, renames, Git unavailable, deterministic fingerprints, privacy |
 | `test_benchmark_cli.py` | 20 | CLI: benchmark exit codes, refusals and summaries; 4 FFmpeg, 4 subprocess |
-| **Total** | **760** | |
+| `test_translation.py` | 13 | Unit: segment translation, skipped non-speech segments, unchanged Danish data, refusals |
+| `test_marian_backend.py` | 36 | Unit (34, fake `torch`, `transformers` and `sentencepiece`; 3 security), translate (2, a tiny real Marian model): pinned-file verification, offline loading, device selection, generation limits |
+| `test_resources.py` | 15 | Unit (9, scripted probe and fake clock) and subprocess (6): preflight, abort reasons, termination, timeouts, interruption |
+| `test_batch.py` | 38 | Subprocess (25, scripted fake worker) and unit: identity, idempotent resume, deduplication, retries, resource stops, quality warnings, private output location, lock |
+| `test_batch_worker.py` | 11 | Unit (1 security): stage execution, failure results, offline guard |
+| `test_cli_bilingual.py` | 16 | CLI (1 security): translate and batch commands, exit codes, summaries |
+| **Total** | **889** | |
 
 Overlapping classifications (by marker):
 
 | Marker | Tests | Overlaps |
 | --- | --- | --- |
 | `ffmpeg` | 97 | 28 are also `cli`, 28 also `security`, 14 also `subprocess` |
-| `subprocess` | 55 | 14 also `ffmpeg` (benchmark workers on synthetic audio); 24 run Git (21 in temporary repositories) |
+| `subprocess` | 86 | 14 also `ffmpeg` (benchmark workers on synthetic audio); 24 run Git (21 in temporary repositories); 31 run batch workers or supervised stages |
 | `mlx` | 1 | none |
+| `translate` | 2 | none |
 | `contract` | 72 | all are fast unit-level tests |
-| `cli` | 120 | spans unit and integration; 20 for the benchmark CLI |
-| `security` | 136 | 108 fast, 28 need FFmpeg; 15 are CLI tests |
-| none of `ffmpeg`, `subprocess`, `mlx` | 621 | the fast suite |
+| `cli` | 136 | spans unit and integration; 20 for the benchmark CLI |
+| `security` | 144 | 116 fast, 28 need FFmpeg |
+| none of `ffmpeg`, `subprocess`, `mlx`, `translate` | 717 | the fast suite |
 
-Counting each test once (FFmpeg first): 621 fast + 97 `ffmpeg` + 41 `subprocess` only + 1 `mlx` = 760.
+Counting each test once (FFmpeg first): 717 fast + 97 `ffmpeg` + 72 `subprocess` only + 1 `mlx` + 2 `translate` = 889.
 
-At the start of Step 3.7A there were 411 tests, 52 of them FFmpeg-dependent. Step 3.7A added 4 tests (1 FFmpeg), giving 415 and 53. The final review replaced 1 FFmpeg interruption test with 3 more precise ones and added 3 `safe_output` cases, giving 420 and 55. Step 3.9.2 added 197 benchmark tests (28 FFmpeg), giving 617 and 83. Step 3.9.3A added 21 reliability regression tests (7 FFmpeg), giving 638 and 90. Step 3.9.4A added 23 provenance tests (2 FFmpeg), giving 661 and 92. The benchmark CLI terminal fix, Step 3.9.6E.2 (model registry, model selection and MLX cache limit) and Step 3.9.6E.3A (CI terminal-wrapping regressions) added 99 tests (5 FFmpeg), giving 760 and 97.
+At the start of Step 3.7A there were 411 tests, 52 of them FFmpeg-dependent. Step 3.7A added 4 tests (1 FFmpeg), giving 415 and 53. The final review replaced 1 FFmpeg interruption test with 3 more precise ones and added 3 `safe_output` cases, giving 420 and 55. Step 3.9.2 added 197 benchmark tests (28 FFmpeg), giving 617 and 83. Step 3.9.3A added 21 reliability regression tests (7 FFmpeg), giving 638 and 90. Step 3.9.4A added 23 provenance tests (2 FFmpeg), giving 661 and 92. The benchmark CLI terminal fix, Step 3.9.6E.2 (model registry, model selection and MLX cache limit) and Step 3.9.6E.3A (CI terminal-wrapping regressions) added 99 tests (5 FFmpeg), giving 760 and 97. Milestone 1 added 129 tests (no FFmpeg), giving 889 and 97.
 
 ## 3. Markers and commands
 
@@ -90,6 +100,7 @@ Markers are registered in `pyproject.toml`, and `--strict-markers` rejects unkno
 | `ffmpeg` | Needs FFmpeg/FFprobe (integration) |
 | `subprocess` | Starts a separate process: a Python interpreter or Git |
 | `mlx` | Needs the MLX extra on Apple Silicon |
+| `translate` | Needs the translate extra on Apple Silicon |
 | `contract` | Checks the canonical JSON Schema against the Python contract |
 | `cli` | Exercises the command-line interface |
 | `security` | Regression test for a safety, integrity or privacy guarantee |
@@ -99,10 +110,11 @@ Run from `tools/audio-processor/`:
 | Purpose | Command |
 | --- | --- |
 | Complete base suite | `uv run --locked pytest` |
-| Fast unit tests (about 0.5 s) | `uv run --locked pytest -m "not ffmpeg and not subprocess and not mlx"` |
+| Fast unit tests (a few seconds) | `uv run --locked pytest -m "not ffmpeg and not subprocess and not mlx and not translate"` |
 | Integration and contract tests | `uv run --locked pytest -m "ffmpeg or subprocess or contract"` |
 | Security regressions | `uv run --locked pytest -m security` |
 | Platform-specific (Apple Silicon) | `uv sync --locked --extra mlx && AUDIO_PROCESSOR_REQUIRE_MLX=1 uv run --locked --extra mlx pytest -m mlx` |
+| Translation libraries (Apple Silicon) | `uv sync --locked --extra translate && uv run --locked --extra translate pytest -m translate` |
 | Coverage report (terminal and HTML) | `uv run --locked pytest --cov=audio_processor --cov-report=term-missing --cov-report=html:test-results/htmlcov` |
 | Linux CI suite (exact CI command) | See [section 10](#10-ci-quality-gates-implemented-in-step-38) |
 

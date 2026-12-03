@@ -204,6 +204,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if _FFMPEG_FIXTURES & set(getattr(item, "fixturenames", ())):
             item.add_marker(pytest.mark.ffmpeg)
+        if "batch_harness" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.subprocess)  # runs scripted batch worker processes
         if item.get_closest_marker("ffmpeg") and not HAS_FFMPEG:
             item.add_marker(pytest.mark.skip(reason="FFmpeg and FFprobe are not installed"))
         if item.get_closest_marker("mlx") and not HAS_MLX:

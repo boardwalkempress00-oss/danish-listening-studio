@@ -239,3 +239,16 @@ export function forgetDevice(): void {
     // ignore
   }
 }
+
+/**
+ * Removes everything this app stored on the device for any user (databases, downloaded audio,
+ * the last-user marker). Used by sign-out; `db` is closed first so deletion is not blocked.
+ */
+export async function forgetEverything(db: LocalDb): Promise<void> {
+  db.close();
+  await removeLocalData(null);
+  forgetDevice();
+}
+
+/** Cloudflare Access ends the session for the application at this path on its hostname. */
+export const ACCESS_LOGOUT_PATH = "/cdn-cgi/access/logout";

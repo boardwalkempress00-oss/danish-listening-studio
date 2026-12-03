@@ -183,3 +183,67 @@ test("the API rejects state changes without the client header (CSRF defence)", a
   const health = await request.get("/api/v1/health");
   expect(health.status()).toBe(200);
 });
+
+test("keeps changes through an expired session and syncs them after signing in again", async ({
+  page,
+  request,
+}) => {
+  await openLesson(page);
+  // Cloudflare Access answers an expired session with a redirect to its login page.
+  await page.route("**/api/v1/**", (route) =>
+    route.fulfill({
+      status: 302,
+      headers: { location: "https://team.cloudflareaccess.com/cdn-cgi/access/login" },
+    }),
+  );
+  await page.locator(".word", { hasText: "kaffe" }).click();
+  await page.getByRole("button", { name: "Pause" }).click();
+  const position = Math.round((await audioState(page)).time * 1000);
+  await page.goto("/#/offline");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(page.locator(".sync-badge")).toContainText("Sign in to sync");
+  await expect(page.getByText(/Your session has expired/)).toBeVisible();
+
+  // Signing in again (Access issues a new session): the queued progress reaches the server.
+  await page.unroute("**/api/v1/**");
+  await page.getByRole("button", { name: "Sync now" }).click();
+  await expect(page.locator(".sync-badge")).toContainText("Synced");
+  await expect
+    .poll(async () => {
+      const body = await (await request.get("/api/v1/progress")).json();
+      return body.progress.some(
+        (p: { position_ms: number }) => Math.abs(p.position_ms - position) < 1_500,
+      );
+    })
+    .toBe(true);
+});
+
+test("removes all private data from the device", async ({ page }) => {
+  await openLesson(page);
+  await page.getByRole("button", { name: /Download/ }).click();
+  await expect(page.locator(".badge.success", { hasText: "Offline" })).toBeVisible();
+  const stored = () =>
+    page.evaluate(async () => ({
+      databases: (await indexedDB.databases()).filter((d) => d.name?.startsWith("dls-")).length,
+      // Stored audio entries in every user's media cache (an empty cache may be reopened).
+      media: (
+        await Promise.all(
+          (
+            await caches.keys()
+          )
+            .filter((name) => name.startsWith("dls-media-"))
+            .map(async (name) => (await (await caches.open(name)).keys()).length),
+        )
+      ).reduce((sum, count) => sum + count, 0),
+    }));
+  expect(await stored()).toEqual({ databases: 1, media: 1 });
+
+  await page.goto("/#/offline");
+  await page.getByRole("button", { name: "Remove local data from this device" }).click();
+  await page.getByRole("button", { name: "Remove local data", exact: true }).click();
+  await expect(page.locator(".cards").getByText(LESSON)).toBeVisible();
+  // The app starts again with an empty database; no downloaded media remains.
+  await page.goto("/#/offline");
+  await expect(page.getByText(/No downloads/)).toBeVisible();
+  expect((await stored()).media).toBe(0);
+});

@@ -9,6 +9,8 @@ import { LESSON_ID, vocabularyEntry } from "./fixtures.ts";
 class FakeServer {
   progress = new Map<string, Progress>();
   vocabulary = new Map<string, VocabularyEntry>();
+  /** Server-side tombstones: deleted IDs are never recreated (410 gone). */
+  deleted = new Set<string>();
   failure: Error | null = null;
   missingLessons = new Set<string>();
   calls: string[] = [];
@@ -41,6 +43,7 @@ class FakeServer {
       },
       putVocabulary: async (id: string, update: VocabularyUpdate) => {
         this.check(`PUT vocabulary ${id}`);
+        if (this.deleted.has(id)) throw new ApiError(410, "gone", "Deleted");
         const existing = this.vocabulary.get(id);
         const applied =
           existing === undefined || update.client_updated_at > existing.client_updated_at;
@@ -59,6 +62,7 @@ class FakeServer {
       deleteVocabulary: async (id: string) => {
         this.check(`DELETE vocabulary ${id}`);
         this.vocabulary.delete(id);
+        this.deleted.add(id);
       },
     } as unknown as Api;
   }
@@ -217,5 +221,23 @@ describe("vocabulary sync", () => {
     server.failure = null;
     await engine.sync();
     expect(server.vocabulary.get(entry.id)?.english).toBe("is eating");
+  });
+
+  it("drops an offline edit of an entry deleted on another device", async () => {
+    const entry = vocabularyEntry();
+    server.vocabulary.set(entry.id, entry);
+    await engine.sync();
+    // This device edits offline...
+    server.failure = new NetworkError();
+    await engine.saveVocabulary({ ...entry, english: "edited offline" });
+    await engine.sync();
+    // ...while another device deletes the entry.
+    server.vocabulary.delete(entry.id);
+    server.deleted.add(entry.id);
+    server.failure = null;
+    await engine.sync();
+    expect(server.vocabulary.has(entry.id)).toBe(false);
+    expect(await db.get("vocabulary", entry.id)).toBeUndefined();
+    expect(engine.getStatus()).toMatchObject({ state: "idle", pending: 0 });
   });
 });

@@ -5,7 +5,9 @@ import { defineConfig, devices } from "@playwright/test";
  * (`npm start`), emulated D1 and R2, local development authentication and the synthetic
  * lessons ingested through the real upload protocol.
  */
-const baseURL = process.env.E2E_BASE_URL ?? "http://127.0.0.1:8787";
+// A separate port and state directory: the tests never touch the data of a running `npm start`.
+const E2E_PORT = "8788";
+const baseURL = process.env.E2E_BASE_URL ?? `http://127.0.0.1:${E2E_PORT}`;
 
 export default defineConfig({
   testDir: "e2e",
@@ -28,6 +30,7 @@ export default defineConfig({
     // Run the start script directly (not through npm) so the shutdown signal reaches it;
     // it stops wrangler and its own children on SIGTERM.
     command: "node ../../scripts/local/start.mjs",
+    env: { DLS_LOCAL_PORT: E2E_PORT, DLS_LOCAL_STATE: ".wrangler/e2e-state" },
     url: `${baseURL}/api/v1/health`,
     reuseExistingServer: process.env.CI === undefined,
     timeout: 180_000,

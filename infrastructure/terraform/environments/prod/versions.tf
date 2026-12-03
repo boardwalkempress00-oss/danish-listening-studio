@@ -8,8 +8,12 @@ terraform {
     }
   }
 
-  # Local state (default backend). State contains the uploader service token
-  # secret: it is git-ignored (*.tfstate) and must never be committed.
+  # Remote state in a private R2 bucket (ADR 0010). The settings, apart from credentials, are
+  # in backend.hcl (copy backend.hcl.example): terraform init -backend-config=backend.hcl.
+  # The R2 credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (a bucket-scoped
+  # R2 token). State contains service token secrets: it never leaves that bucket and is never
+  # committed (*.tfstate is git-ignored).
+  backend "s3" {}
 }
 
 # The API token is read from the CLOUDFLARE_API_TOKEN environment variable.

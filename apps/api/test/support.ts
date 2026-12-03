@@ -16,6 +16,7 @@ export const TEAM = "dls-local.cloudflareaccess.com";
 export const AUDIENCE = "local-test-audience";
 export const OWNER = "owner@example.com";
 export const UPLOADER = "uploader.access";
+export const MONITOR = "monitor.access";
 
 const { privateKey, publicKey } = await generateKeyPair("RS256", { extractable: true });
 const otherKeys = await generateKeyPair("RS256", { extractable: true });
@@ -31,7 +32,7 @@ export const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (
   return realFetch(input, init);
 });
 
-export type Identity = "owner" | "uploader" | "stranger" | "none";
+export type Identity = "owner" | "uploader" | "monitor" | "stranger" | "none";
 
 export async function token(
   claims: JWTPayload,
@@ -55,6 +56,7 @@ export async function token(
 const IDENTITY_CLAIMS: Record<Exclude<Identity, "none">, JWTPayload> = {
   owner: { email: OWNER, sub: "user-1" },
   uploader: { common_name: UPLOADER, sub: "" },
+  monitor: { common_name: MONITOR, sub: "" },
   stranger: { email: "someone@example.com", sub: "user-2" },
 };
 

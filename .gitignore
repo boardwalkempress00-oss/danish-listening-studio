@@ -110,6 +110,9 @@ crash.*.log
 *.tfvars
 *.tfvars.json
 !*.tfvars.example
+# Terraform backend settings (copy of backend.hcl.example) and generated deployment config.
+backend.hcl
+apps/api/wrangler.*.deploy.json
 override.tf
 override.tf.json
 *_override.tf

@@ -49,6 +49,40 @@ describe("vocabulary", () => {
     expect((await call(`/api/v1/vocabulary/${id}`, { method: "DELETE" })).status).toBe(204);
   });
 
+  it("never recreates a deleted entry (a deletion wins over later offline edits)", async () => {
+    const id = crypto.randomUUID();
+    await call(`/api/v1/vocabulary/${id}`, { json: entry({ client_updated_at: 1 }) });
+    expect((await call(`/api/v1/vocabulary/${id}`, { method: "DELETE" })).status).toBe(204);
+    // A device that edited the entry offline syncs afterwards, with a newer client time.
+    const resurrect = await call(`/api/v1/vocabulary/${id}`, {
+      json: entry({ english: "edited offline", client_updated_at: 99 }),
+    });
+    expect(resurrect.status).toBe(410);
+    expect(await errorCode(resurrect)).toBe("gone");
+    const listed = (await (await call("/api/v1/vocabulary")).json()) as {
+      vocabulary: { id: string }[];
+    };
+    expect(listed.vocabulary.map((item) => item.id)).not.toContain(id);
+    // Deleting again stays idempotent; a fresh ID still works.
+    expect((await call(`/api/v1/vocabulary/${id}`, { method: "DELETE" })).status).toBe(204);
+    const fresh = await call(`/api/v1/vocabulary/${crypto.randomUUID()}`, { json: entry() });
+    expect(fresh.status).toBe(200);
+  });
+
+  it("does not let one user delete another user's entry", async () => {
+    const id = crypto.randomUUID();
+    await call(`/api/v1/vocabulary/${id}`, { json: entry() });
+    const env = { ALLOWED_EMAILS: `${OWNER},second@example.com` };
+    const other = await token({ email: "second@example.com" });
+    expect(
+      (await call(`/api/v1/vocabulary/${id}`, { method: "DELETE", jwt: other, env })).status,
+    ).toBe(204);
+    const update = await call(`/api/v1/vocabulary/${id}`, {
+      json: entry({ english: "still mine", client_updated_at: 2 }),
+    });
+    expect(await update.json()).toMatchObject({ applied: true, entry: { english: "still mine" } });
+  });
+
   it("validates entries and their lesson reference", async () => {
     const id = crypto.randomUUID();
     expect((await call(`/api/v1/vocabulary/${id}`, { json: entry({ danish: "" }) })).status).toBe(

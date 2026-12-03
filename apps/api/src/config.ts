@@ -9,6 +9,8 @@ export interface Env {
   ACCESS_AUD: string;
   ALLOWED_EMAILS: string;
   UPLOADER_CLIENT_IDS: string;
+  /** Service token client IDs allowed to read health and usage only (deployment checks). */
+  MONITOR_CLIENT_IDS?: string;
   MAX_AUDIO_BYTES: string;
   MAX_TRANSCRIPT_BYTES: string;
   MAX_STORAGE_BYTES: string;
@@ -27,6 +29,7 @@ export interface Config {
   audience: string;
   allowedEmails: ReadonlySet<string>;
   uploaderClientIds: ReadonlySet<string>;
+  monitorClientIds: ReadonlySet<string>;
   maxAudioBytes: number;
   maxTranscriptBytes: number;
   maxStorageBytes: number;
@@ -91,6 +94,7 @@ export function readConfig(env: Env): Config {
       audience,
       allowedEmails,
       uploaderClientIds: list(env.UPLOADER_CLIENT_IDS, false),
+      monitorClientIds: list(env.MONITOR_CLIENT_IDS, false),
       maxAudioBytes: positive(env.MAX_AUDIO_BYTES, "MAX_AUDIO_BYTES"),
       maxTranscriptBytes: positive(env.MAX_TRANSCRIPT_BYTES, "MAX_TRANSCRIPT_BYTES"),
       maxStorageBytes: positive(env.MAX_STORAGE_BYTES, "MAX_STORAGE_BYTES"),

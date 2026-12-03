@@ -31,6 +31,16 @@ run "names_are_environment_scoped" {
     condition     = cloudflare_zero_trust_access_policy.uploader.decision == "non_identity"
     error_message = "The uploader policy must be non_identity."
   }
+
+  assert {
+    condition     = cloudflare_zero_trust_access_policy.monitor.decision == "non_identity"
+    error_message = "The monitor policy must be non_identity."
+  }
+
+  assert {
+    condition     = length(cloudflare_zero_trust_access_application.app.policies) == 3
+    error_message = "The Access application must use exactly the owner, uploader and monitor policies."
+  }
 }
 
 run "rejects_empty_allowed_emails" {

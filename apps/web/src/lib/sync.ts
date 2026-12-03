@@ -5,7 +5,8 @@
  * offline or closing the app. `sync()` then pushes dirty records and pulls the server state.
  * Conflicts follow the API contract: each record carries the client's `client_updated_at`
  * and the newer one wins on both sides. Vocabulary deletions are kept locally as
- * tombstones until the server confirms them.
+ * tombstones until the server confirms them; the server keeps its own tombstones, so an entry
+ * edited offline after being deleted on another device is dropped instead of recreated.
  */
 import type { Progress, VocabularyEntry, VocabularyUpdate } from "@dls/shared";
 import { type Api, ApiError, NetworkError, SessionExpiredError } from "./api.ts";
@@ -245,7 +246,17 @@ export class SyncEngine {
         await this.client.deleteVocabulary(local.id);
         await this.db.delete("vocabulary", local.id);
       } else if (local.dirty) {
-        const { entry } = await this.client.putVocabulary(local.id, vocabularyUpdate(local));
+        let entry: VocabularyEntry;
+        try {
+          ({ entry } = await this.client.putVocabulary(local.id, vocabularyUpdate(local)));
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 410) {
+            // Deleted on another device: the deletion wins over this offline edit.
+            await this.db.delete("vocabulary", local.id);
+            continue;
+          }
+          throw error;
+        }
         const current = await this.db.get("vocabulary", local.id);
         if (current !== undefined && current.client_updated_at > local.client_updated_at) {
           continue;

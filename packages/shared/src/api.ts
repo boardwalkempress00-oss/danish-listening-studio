@@ -24,6 +24,7 @@ export type ErrorCode =
   | "method_not_allowed"
   | "invalid_request"
   | "conflict"
+  | "gone"
   | "length_required"
   | "payload_too_large"
   | "unsupported_media_type"
@@ -118,8 +119,8 @@ export type VocabularyUpdate = Pick<
 
 /** The authenticated identity (`GET /me`). */
 export interface Me {
-  role: "owner" | "uploader";
-  /** The owner's email; null for the uploader service token. */
+  role: "owner" | "uploader" | "monitor";
+  /** The owner's email; null for service tokens (uploader, monitor). */
   email: string | null;
   /** First 16 hex digits of SHA-256(subject): a stable key to namespace per-user offline data. */
   user_key: string;

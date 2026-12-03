@@ -7,6 +7,7 @@ const STATUS: Record<ErrorCode, number> = {
   method_not_allowed: 405,
   invalid_request: 400,
   conflict: 409,
+  gone: 410,
   length_required: 411,
   payload_too_large: 413,
   unsupported_media_type: 415,

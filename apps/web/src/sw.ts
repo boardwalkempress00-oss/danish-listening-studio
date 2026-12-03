@@ -53,11 +53,16 @@ sw.addEventListener("activate", (event) => {
   );
 });
 
+/** The app is a single page at "/" (hash routes); only that page may replace the shell. */
+function isShellPage(url: URL): boolean {
+  return url.pathname === "/" || url.pathname === "/index.html";
+}
+
 async function networkFirstPage(request: Request): Promise<Response> {
   const cache = await caches.open(SHELL);
   try {
     const response = await fetch(request);
-    if (cacheable(response)) {
+    if (isShellPage(new URL(request.url)) && cacheable(response)) {
       await cache.put("/", response.clone());
     }
     return response;
@@ -85,8 +90,14 @@ sw.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || url.origin !== sw.location.origin) {
     return;
   }
-  if (url.pathname.startsWith("/api/") || url.pathname === "/sw.js") {
-    return; // Private data and the worker itself always go to the network.
+  if (
+    url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/cdn-cgi/") ||
+    url.pathname === "/sw.js"
+  ) {
+    // Private data, Cloudflare Access (login, logout) and the worker itself always go to the
+    // network untouched.
+    return;
   }
   if (request.mode === "navigate") {
     event.respondWith(networkFirstPage(request));

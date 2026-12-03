@@ -61,6 +61,8 @@ from audio_processor.resources import (
     supervise,
 )
 from audio_processor.safe_output import publish_without_overwrite, write_new_file
+from audio_processor.transcript import contains_speech_text
+from audio_processor.translation import TARGET_LANGUAGE
 
 MANIFEST_VERSION: Literal[1] = 1
 REPORT_VERSION: Literal[1] = 1
@@ -304,6 +306,13 @@ def assess_quality(transcript: PublicTranscript) -> QualityReport:
     )
 
 
+def _missing_translation(document: PublicTranscript) -> bool:
+    return any(
+        contains_speech_text(segment.text) and TARGET_LANGUAGE not in segment.translations
+        for segment in document.segments
+    )
+
+
 def check_output_location(output_dir: Path, runner: Callable[[Sequence[str]], str | None]) -> None:
     """Refuse an output directory inside a Git work tree unless Git ignores it."""
     git = shutil.which("git")
@@ -493,6 +502,11 @@ class BatchRunner:
         final_doc = loads(final.read_bytes())
         if final_doc.transcript_id != transcript_id:
             raise OutputFileError(f"{FINAL_FILE} of lesson {lesson_id} does not match its audio.")
+        if self.options.translate and _missing_translation(final_doc):
+            raise OutputFileError(
+                f"{FINAL_FILE} of lesson {lesson_id} has no English translation (left by an "
+                "interrupted --no-translate run). Remove it or use another output directory."
+            )
 
         quality = assess_quality(final_doc)
         targets = sorted({key for s in final_doc.segments for key in s.translations})

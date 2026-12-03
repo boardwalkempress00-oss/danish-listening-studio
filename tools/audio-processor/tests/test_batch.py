@@ -507,3 +507,19 @@ def test_danish_only_lesson_resumes_after_an_interruption(batch_harness: Harness
 
     assert report.files[0].status == "completed"
     assert [s.status for s in report.files[0].stages] == ["reused"]
+
+
+@pytest.mark.security
+def test_danish_only_leftover_is_not_reported_as_translated(batch_harness: Harness) -> None:
+    audio = batch_harness.file("episode.wav")
+    batch_harness.run([audio], translate=False)
+    lesson = batch_harness.lesson(audio)
+    (lesson / "manifest.json").unlink()
+    before = (lesson / "transcript.json").read_bytes()
+
+    report = batch_harness.run([audio])
+
+    assert report.files[0].status == "failed"
+    assert "no English translation" in (report.files[0].reason or "")
+    assert (lesson / "transcript.json").read_bytes() == before
+    assert not (lesson / "manifest.json").exists()

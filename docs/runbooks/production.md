@@ -41,8 +41,10 @@ scripts/infra/terraform.sh verify dev          # read-only: resources, private b
 scripts/infra/terraform.sh dev plan -detailed-exitcode   # must exit 0: no drift
 scripts/infra/terraform.sh backup-state dev    # copy in ~/.config/danish-listening-studio/state-backups (600)
 node scripts/deploy/configure-github.mjs dev   # copies outputs to GitHub; prints names only
-scripts/infra/terraform.sh push-deploy-token dev   # dls-deploy token -> GitHub secret (stdin)
+scripts/infra/terraform.sh push-deploy-token dev   # checks the dls-deploy token, then -> GitHub secret (stdin)
 ```
+
+`push-deploy-token` first runs `verify-deploy-token`: the token must be active and able to read the account, Workers and D1. It warns if the token can also read R2 or Access, which a deployment does not need.
 
 `verify` checks every resource against the module's intent: the bucket has no r2.dev or custom domain, the owner policy admits only the emails in `terraform.tfvars`, and each service policy admits only its own token. It then probes the hostname without credentials. Before the first deployment that probe reports `WAIT`, because workers.dev answers error 1042 (no Worker) and Access cannot be observed yet.
 

@@ -1,6 +1,6 @@
 # Architecture Overview
 
-> **Status: partly implemented.** The local processor and the backend (API, D1 schema, Terraform) are implemented and tested locally; nothing is deployed. The web app is still a design. Where this document and an ADR differ, the ADR is authoritative. Decisions are recorded in [ADRs](#architecture-decision-records).
+> **Status: partly implemented.** The local processor and the backend (API, D1 schema, Terraform) are implemented and tested locally; nothing is deployed. The web app (player and offline PWA) runs locally. Where this document and an ADR differ, the ADR is authoritative. Decisions are recorded in [ADRs](#architecture-decision-records).
 
 ## 1. System context
 
@@ -245,6 +245,7 @@ All environments share one Cloudflare account, so **free-tier quotas are shared 
 - [ADR 0006 — Whisper model selection and bounded MLX cache](adr/0006-whisper-model-selection-bounded-mlx-cache.md)
 - [ADR 0007 — Local translation model and guarded batch processing](adr/0007-local-translation-and-guarded-batch.md)
 - [ADR 0008 — Cloudflare backend, Access verification and idempotent ingestion](adr/0008-cloudflare-backend-and-ingestion.md)
+- [ADR 0009 — Web player, offline storage and local development stack](adr/0009-web-player-and-offline-pwa.md)
 
 ## Related documentation
 

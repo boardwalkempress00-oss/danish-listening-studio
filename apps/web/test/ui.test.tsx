@@ -1,0 +1,371 @@
+import type { Lesson, Me, VocabularyEntry } from "@dls/shared";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../src/App.tsx";
+import { type Api, NetworkError, SessionExpiredError } from "../src/lib/api.ts";
+import { formatDuration, formatRate, formatTime } from "../src/lib/format.ts";
+import { getPreferences, reloadPreferences } from "../src/lib/prefs.ts";
+import { parseRoute } from "../src/router.ts";
+import { SessionProvider } from "../src/session.tsx";
+import { filterItems } from "../src/views/LibraryView.tsx";
+import { LESSON_ID, lesson, transcript, vocabularyEntry } from "./fixtures.ts";
+
+let userCounter = 0;
+
+function fakeApi(overrides: Partial<Api> = {}): Api & { saved: VocabularyEntry[] } {
+  userCounter += 1;
+  const me: Me = {
+    role: "owner",
+    email: "learner@localhost",
+    user_key: (0xabc000 + userCounter).toString(16).padStart(16, "0"),
+    environment: "local",
+    dev_auth: true,
+  };
+  const saved: VocabularyEntry[] = [];
+  const api = {
+    saved,
+    me: async () => me,
+    lessons: async () => [
+      lesson(),
+      lesson({
+        id: "f".repeat(32),
+        title: "Vejret i København",
+        podcast: "Hverdagsdansk",
+        progress: {
+          lesson_id: "f".repeat(32),
+          position_ms: 60_000,
+          completed: false,
+          client_updated_at: 5,
+          updated_at: "x",
+        },
+        duration_ms: 120_000,
+      }),
+    ],
+    lesson: async () => lesson(),
+    transcriptResponse: async () => Response.json(transcript()),
+    audioUrl: (id: string) => `/api/v1/lessons/${id}/audio`,
+    audioResponse: async () => new Response(new Uint8Array(4)),
+    progress: async () => [],
+    putProgress: async (id: string, update: { position_ms: number }) => ({
+      applied: true,
+      progress: {
+        lesson_id: id,
+        ...update,
+        completed: false,
+        client_updated_at: 1,
+        updated_at: "",
+      },
+    }),
+    vocabulary: async () => saved,
+    putVocabulary: async (id: string, update: Omit<VocabularyEntry, "id">) => {
+      const entry = { ...update, id, created_at: "t", updated_at: "t" } as VocabularyEntry;
+      saved.push(entry);
+      return { applied: true, entry };
+    },
+    deleteVocabulary: async () => undefined,
+    ...overrides,
+  };
+  return api as unknown as Api & { saved: VocabularyEntry[] };
+}
+
+function renderApp(api: Api, hash = "#/") {
+  window.location.hash = hash;
+  return render(
+    <SessionProvider client={api}>
+      <App />
+    </SessionProvider>,
+  );
+}
+
+function audio(): HTMLAudioElement {
+  return screen.getByTestId("audio") as HTMLAudioElement;
+}
+
+async function openLesson(api: Api) {
+  renderApp(api, `#/lesson/${LESSON_ID}`);
+  await screen.findByRole("heading", { name: "Morgenmad" });
+  const element = audio();
+  Object.defineProperty(element, "duration", { configurable: true, value: 14 });
+  act(() => {
+    element.dispatchEvent(new Event("loadedmetadata"));
+  });
+  // Let the components' store subscriptions (passive effects) attach.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  return element;
+}
+
+function setTime(element: HTMLAudioElement, ms: number) {
+  act(() => {
+    element.currentTime = ms / 1000;
+    element.dispatchEvent(new Event("timeupdate"));
+  });
+}
+
+beforeEach(() => {
+  reloadPreferences();
+});
+
+describe("helpers", () => {
+  it("formats times, durations and rates", () => {
+    expect(formatTime(75_000)).toBe("1:15");
+    expect(formatTime(3_725_000)).toBe("1:02:05");
+    expect(formatDuration(65 * 60_000)).toBe("1 h 5 min");
+    expect(formatRate(1)).toBe("1.0×");
+    expect(formatRate(0.75)).toBe("0.75×");
+  });
+
+  it("parses routes and rejects malformed lesson IDs", () => {
+    expect(parseRoute("#/lesson/0123456789abcdef0123456789abcdef?t=1500")).toEqual({
+      name: "lesson",
+      id: "0123456789abcdef0123456789abcdef",
+      startMs: 1500,
+    });
+    expect(parseRoute("#/lesson/../../etc")).toEqual({ name: "not-found" });
+    expect(parseRoute("")).toEqual({ name: "library" });
+  });
+});
+
+describe("library", () => {
+  it("lists lessons with progress and offers to resume", async () => {
+    renderApp(fakeApi());
+    expect(await screen.findByText("Morgenmad")).toBeTruthy();
+    const resume = await screen.findByRole("link", { name: /continue listening/i });
+    expect(resume.textContent).toContain("Vejret i København");
+    expect(resume.getAttribute("href")).toBe(`#/lesson/${"f".repeat(32)}`);
+  });
+
+  it("searches (accent-insensitive) and filters", () => {
+    const items = [
+      { lesson: lesson(), positionMs: 0, completed: false, listenedAt: null, downloaded: false },
+      {
+        lesson: lesson({ id: "e".repeat(32), title: "Vejret i København", podcast: "Hverdag" }),
+        positionMs: 30_000,
+        completed: false,
+        listenedAt: 1,
+        downloaded: true,
+      },
+    ];
+    expect(filterItems(items, "kobenhavn", "all", "")).toHaveLength(1);
+    expect(filterItems(items, "", "in-progress", "")).toHaveLength(1);
+    expect(filterItems(items, "", "new", "")[0]?.lesson.title).toBe("Morgenmad");
+    expect(filterItems(items, "", "downloaded", "")).toHaveLength(1);
+    expect(filterItems(items, "", "all", "Hverdag")).toHaveLength(1);
+    expect(filterItems(items, "", "completed", "")).toHaveLength(0);
+  });
+
+  it("shows an empty state", async () => {
+    renderApp(fakeApi({ lessons: async () => [] }));
+    expect(await screen.findByText("No lessons yet")).toBeTruthy();
+  });
+
+  it("falls back to the device copy when offline", async () => {
+    const api = fakeApi();
+    const first = renderApp(api);
+    await screen.findByText("Morgenmad");
+    first.unmount();
+    const offlineApi = {
+      ...api,
+      lessons: async () => {
+        throw new NetworkError();
+      },
+    } as Api;
+    renderApp(offlineApi);
+    expect(await screen.findByText(/Offline: downloaded lessons/)).toBeTruthy();
+    expect(screen.getByText("Morgenmad").closest(".card")?.classList.contains("disabled")).toBe(
+      true,
+    );
+  });
+});
+
+describe("session boundaries", () => {
+  it("asks to sign in when the Access session expired", async () => {
+    renderApp(
+      fakeApi({
+        me: async () => {
+          throw new SessionExpiredError();
+        },
+      }),
+    );
+    expect(await screen.findByRole("heading", { name: "Sign in required" })).toBeTruthy();
+  });
+
+  it("refuses to start offline on a browser that never signed in", async () => {
+    localStorage.clear();
+    renderApp(
+      fakeApi({
+        me: async () => {
+          throw new NetworkError();
+        },
+      }),
+    );
+    expect(await screen.findByRole("heading", { name: "You are offline" })).toBeTruthy();
+  });
+
+  it("shows the local development banner only with dev auth", async () => {
+    renderApp(fakeApi());
+    expect(await screen.findByText(/Local development mode/)).toBeTruthy();
+  });
+});
+
+describe("lesson player", () => {
+  it("renders Danish with English underneath and the OPUS-MT attribution", async () => {
+    await openLesson(fakeApi());
+    expect(screen.getByText("I am eating today.")).toBeTruthy();
+    expect(screen.getAllByText("spiser")[0]?.getAttribute("class")).toContain("word");
+    expect(screen.getByText(/OPUS-MT/).closest("footer")?.textContent).toContain("CC-BY-4.0");
+  });
+
+  it("highlights the current word and segment from the audio clock", async () => {
+    const element = await openLesson(fakeApi());
+    setTime(element, 500);
+    const word = screen.getByText("spiser");
+    expect(word.classList.contains("current")).toBe(true);
+    expect(word.closest(".segment")?.classList.contains("active")).toBe(true);
+    // Zero-duration word "i" at 1 200 ms is still visibly highlighted.
+    setTime(element, 1_210);
+    expect(screen.getByText("i").classList.contains("current")).toBe(true);
+    expect(word.classList.contains("current")).toBe(false);
+    // In the long gap nothing is highlighted.
+    setTime(element, 8_000);
+    expect(document.querySelector(".word.current")).toBeNull();
+    expect(screen.getByText(/s pause|without transcript/)).toBeTruthy();
+  });
+
+  it("seeks to a word or segment when clicked", async () => {
+    const element = await openLesson(fakeApi());
+    fireEvent.click(screen.getByText("godt."));
+    expect(element.currentTime).toBe(2.5);
+    fireEvent.click(screen.getByRole("button", { name: "Play from 0:10" }));
+    expect(element.currentTime).toBe(10);
+  });
+
+  it("repeats the current sentence and navigates sentences", async () => {
+    const element = await openLesson(fakeApi());
+    setTime(element, 2_200);
+    fireEvent.click(screen.getByRole("button", { name: "Repeat sentence" }));
+    expect(
+      screen.getByRole("button", { name: "Repeat sentence" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(document.querySelector(".segment.repeating")?.textContent).toContain("godt.");
+    fireEvent.click(screen.getByRole("button", { name: "Next sentence" }));
+    expect(document.querySelector(".segment.repeating")?.textContent).toContain("igen.");
+    expect(element.currentTime).toBe(10);
+    fireEvent.click(screen.getByRole("button", { name: "Repeat sentence" }));
+    expect(document.querySelector(".segment.repeating")).toBeNull();
+    setTime(element, 500);
+    fireEvent.click(screen.getByRole("button", { name: "Next sentence" }));
+    expect(element.currentTime).toBe(1.88);
+  });
+
+  it("changes and remembers the playback speed", async () => {
+    const element = await openLesson(fakeApi());
+    expect(element.playbackRate).toBe(1);
+    fireEvent.change(screen.getByLabelText("Playback speed"), { target: { value: "0.75" } });
+    expect(element.playbackRate).toBe(0.75);
+    expect(getPreferences().rate).toBe(0.75);
+    expect(JSON.parse(localStorage.getItem("dls.preferences") ?? "{}").rate).toBe(0.75);
+  });
+
+  it("hides English and saves the preference", async () => {
+    await openLesson(fakeApi());
+    fireEvent.click(screen.getByRole("button", { name: /English/ }));
+    expect(screen.queryByText("I am eating today.")).toBeNull();
+    expect(getPreferences().showEnglish).toBe(false);
+  });
+
+  it("saves a word with its sentence and machine translation", async () => {
+    const api = fakeApi();
+    await openLesson(api);
+    const firstSegment = document.querySelector('[data-segment="0"]') as HTMLElement;
+    fireEvent.click(within(firstSegment).getByRole("button", { name: /save a word/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/not a definition of the word/)).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "dag" }));
+    fireEvent.change(within(dialog).getByLabelText(/your meaning/i), {
+      target: { value: "day" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save word" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    window.location.hash = "#/vocabulary";
+    act(() => {
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(await screen.findByRole("heading", { name: "dag" })).toBeTruthy();
+    expect(screen.getByText("day")).toBeTruthy();
+    expect(screen.getByText(/Sentence \(machine translation\)/)).toBeTruthy();
+  });
+
+  it("records listening progress locally when paused", async () => {
+    const api = fakeApi();
+    const putProgress = vi.spyOn(api, "putProgress");
+    const element = await openLesson(api);
+    await act(async () => {
+      await element.play();
+    });
+    setTime(element, 6_000);
+    act(() => element.pause());
+    await waitFor(() => expect(putProgress).toHaveBeenCalled(), { timeout: 4_000 });
+    expect(putProgress.mock.calls[0]?.[1]).toMatchObject({ position_ms: 6_000, completed: false });
+  });
+
+  it("explains that a lesson is unavailable offline when not downloaded", async () => {
+    renderApp(
+      fakeApi({
+        lesson: async () => {
+          throw new NetworkError();
+        },
+        transcriptResponse: async () => {
+          throw new NetworkError();
+        },
+      }),
+      `#/lesson/${LESSON_ID}`,
+    );
+    expect(await screen.findByText(/not downloaded, and you are offline/)).toBeTruthy();
+  });
+});
+
+describe("vocabulary", () => {
+  it("edits and deletes saved words", async () => {
+    const api = fakeApi({
+      vocabulary: async () => [vocabularyEntry()],
+    });
+    renderApp(api, "#/vocabulary");
+    expect(await screen.findByRole("heading", { name: "spiser" })).toBeTruthy();
+    expect(screen.getByText("spiser", { selector: "mark" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Edit spiser" }));
+    fireEvent.change(screen.getByLabelText("Your meaning"), { target: { value: "is eating" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("is eating")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete spiser" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "spiser" })).toBeNull());
+  });
+});
+
+describe("offline page", () => {
+  it("shows storage, sync status and downloads", async () => {
+    renderApp(fakeApi(), "#/offline");
+    expect(await screen.findByRole("heading", { name: "Storage on this device" })).toBeTruthy();
+    expect(await screen.findByText(/No downloads/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Sync now/ })).toBeTruthy();
+  });
+
+  it("downloads a lesson from the lesson page", async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const sha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (b) =>
+      b.toString(16).padStart(2, "0"),
+    ).join("");
+    const withSha: Lesson = lesson({
+      audio: { sha256: sha, size_bytes: 4, content_type: "audio/wav", uploaded: true },
+    });
+    const api = fakeApi({
+      lesson: async () => withSha,
+      audioResponse: async () => new Response(bytes),
+    });
+    await openLesson(api);
+    fireEvent.click(screen.getByRole("button", { name: /Download/ }));
+    expect(await screen.findByText("Offline", { selector: ".badge.success" })).toBeTruthy();
+  });
+});

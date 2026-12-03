@@ -12,11 +12,14 @@ from audio_processor import cli
 from audio_processor.batch import BatchOptions, processing_profile
 from audio_processor.errors import OutputFileError
 from audio_processor.upload import (
+    MAX_AUDIO_BYTES,
     ApiClient,
     Credentials,
     LocalLesson,
     Uploader,
     UploadError,
+    credentials_for,
+    is_loopback,
     local_lesson,
     validate_api_url,
 )
@@ -39,8 +42,13 @@ def server() -> Iterator[FakeServer]:
         yield running
 
 
-def uploader(server: FakeServer, harness: Harness, **changes: Any) -> Uploader:
-    client = ApiClient(server.url, CREDENTIALS, sleep=lambda _: None, timeout_seconds=5)
+def uploader(
+    server: FakeServer,
+    harness: Harness,
+    credentials: Credentials | None = CREDENTIALS,
+    **changes: Any,
+) -> Uploader:
+    client = ApiClient(server.url, credentials, sleep=lambda _: None, timeout_seconds=5)
     profile = processing_profile(BatchOptions(output_dir=harness.output, **changes))
     return Uploader(
         client, harness.output, profile, podcast="Synthetic", progress=harness.messages.append
@@ -285,6 +293,67 @@ def test_credentials_come_from_the_environment_and_stay_hidden() -> None:
         Credentials.from_environment({"DLS_ACCESS_CLIENT_ID": "id"})
 
 
+def test_a_local_api_is_used_without_access_credentials(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    [audio] = processed(batch_harness, "episode.mp3")
+    server.api.anonymous = True
+
+    report, _ = uploader(server, batch_harness, credentials=None).run([audio])
+
+    assert report.files[0].status == "uploaded"
+    with pytest.raises(UploadError, match="HTTP 401"):
+        uploader(server, batch_harness).run([audio])
+
+
+@pytest.mark.parametrize(
+    ("url", "loopback"),
+    [
+        ("http://127.0.0.1:8787", True),
+        ("http://localhost:8787", True),
+        ("http://[::1]:8787", True),
+        ("https://dls.example.com", False),
+        ("http://192.168.1.20:8787", False),
+        ("https://127.0.0.1.example.com", False),
+    ],
+)
+def test_loopback_detection(url: str, loopback: bool) -> None:
+    assert is_loopback(url) is loopback
+
+
+@pytest.mark.security
+def test_credentials_are_optional_only_for_loopback_apis() -> None:
+    complete = {"DLS_ACCESS_CLIENT_ID": "id", "DLS_ACCESS_CLIENT_SECRET": "secret"}
+    assert credentials_for("http://127.0.0.1:8787", {}) is None
+    assert credentials_for("http://localhost:8787", {"DLS_ACCESS_CLIENT_ID": " "}) is None
+    assert credentials_for("http://127.0.0.1:8787", complete) == Credentials("id", "secret")
+    assert credentials_for("https://dls.example.com", complete) == Credentials("id", "secret")
+    with pytest.raises(UploadError, match="DLS_ACCESS_CLIENT_ID"):
+        credentials_for("https://dls.example.com", {})
+    with pytest.raises(UploadError, match="DLS_ACCESS_CLIENT_SECRET"):
+        credentials_for("http://127.0.0.1:8787", {"DLS_ACCESS_CLIENT_ID": "id"})
+
+
+def test_audio_above_the_upload_limit_is_refused_before_registering(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    [audio] = processed(batch_harness, "episode.mp3")
+    big = batch_harness.audio / "long.mp3"
+    with big.open("wb") as handle:
+        handle.truncate(MAX_AUDIO_BYTES + 1)
+    profile = processing_profile(BatchOptions(output_dir=batch_harness.output))
+
+    with pytest.raises(UploadError, match="exceeds the upload limit") as info:
+        local_lesson(big, batch_harness.output, profile)
+    report, _ = uploader(server, batch_harness).run([big, audio])
+
+    assert "Convert the source audio to MP3 or M4A before running batch" in str(info.value)
+    assert [f.status for f in report.files] == ["failed", "uploaded"]
+    assert "exceeds the upload limit" in (report.files[0].reason or "")
+    first_put = next(path for method, path in server.api.requests if method == "PUT")
+    assert first_put.endswith(report.files[1].lesson_id or "")
+
+
 def test_unsupported_audio_formats_are_rejected(tmp_path: Path) -> None:
     audio = tmp_path / "clip.ogg"
     audio.write_bytes(b"x")
@@ -340,12 +409,26 @@ def test_upload_command_failures(batch_harness: Harness, server: FakeServer) -> 
     code, stdout, _ = invoke(*args, "--api-url", server.url, "-q", env=env)
     assert (code, stdout) == (1, "")
 
-    code, _, stderr = invoke(*args, "--api-url", server.url, env={})
+    code, _, stderr = invoke(*args, "--api-url", "https://dls.example.com", env={})
     assert code == 1
     assert "DLS_ACCESS_CLIENT_ID" in stderr
 
     code, _, stderr = invoke("upload", str(batch_harness.output / "none"), "-o", "x", env=env)
     assert code == 1
+
+
+@pytest.mark.cli
+def test_upload_command_to_a_local_api_without_credentials(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    processed(batch_harness, "episode.mp3")
+    server.api.anonymous = True
+    args = ["upload", str(batch_harness.audio), "-o", str(batch_harness.output)]
+
+    code, stdout, _ = invoke(*args, "--api-url", server.url, env={})
+
+    assert code == 0
+    assert "1 uploaded" in stdout
 
 
 @pytest.mark.cli

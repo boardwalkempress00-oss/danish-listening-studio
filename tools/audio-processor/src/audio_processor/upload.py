@@ -12,7 +12,8 @@ Only lessons completed by ``batch`` for the selected processing profile, with En
 translations, and whose local files still match their manifest are uploaded. Network
 errors, 429 and 5xx responses are retried with exponential backoff; other errors fail
 the file and the run continues. Credentials come from the environment and never appear
-in reports or messages.
+in reports or messages. A local development API on a loopback address (``npm start``)
+needs no credentials: it authenticates its own local user.
 """
 
 from __future__ import annotations
@@ -52,6 +53,9 @@ CLIENT_ID_ENV = "DLS_ACCESS_CLIENT_ID"
 CLIENT_SECRET_ENV = "DLS_ACCESS_CLIENT_SECRET"  # noqa: S105 - variable name, not a secret
 API_URL_ENV = "DLS_API_URL"
 MAX_ATTEMPTS = 4
+#: The API's per-file audio limit (MAX_AUDIO_BYTES in apps/api/wrangler.jsonc), 95 MiB.
+MAX_AUDIO_BYTES = 99_614_720
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 RETRY_STATUSES = frozenset({408, 425, 429, 500, 502, 503, 504})
 CONTENT_TYPES: Mapping[str, str] = {
     ".mp3": "audio/mpeg",
@@ -92,10 +96,27 @@ class Credentials:
         return cls(client_id, client_secret)
 
 
+def is_loopback(url: str) -> bool:
+    """Whether ``url`` points at this machine (a local development or test server)."""
+    return urllib.parse.urlsplit(url.strip()).hostname in LOOPBACK_HOSTS
+
+
+def credentials_for(url: str, environ: Mapping[str, str]) -> Credentials | None:
+    """The service token for ``url``; None for a loopback API when no token is configured.
+
+    Raises:
+        UploadError: A non-loopback API without (complete) credentials.
+    """
+    configured = any(environ.get(name, "").strip() for name in (CLIENT_ID_ENV, CLIENT_SECRET_ENV))
+    if not configured and is_loopback(url):
+        return None
+    return Credentials.from_environment(environ)
+
+
 def validate_api_url(url: str) -> str:
     """The API origin. HTTPS is required except for a local test server."""
     parsed = urllib.parse.urlsplit(url.strip())
-    local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    local = parsed.hostname in LOOPBACK_HOSTS
     if parsed.scheme not in {"https", "http"} or (parsed.scheme == "http" and not local):
         raise UploadError("The API URL must use https:// (http:// only for localhost).")
     if not parsed.hostname or parsed.path not in {"", "/"} or parsed.query or parsed.username:
@@ -128,7 +149,8 @@ class ApiClient:
     """Minimal JSON/HTTP client (standard library only) with retries for transient failures."""
 
     base_url: str
-    credentials: Credentials
+    #: None only for a loopback development API (no Access headers are sent).
+    credentials: Credentials | None
     timeout_seconds: float = 120.0
     max_attempts: int = MAX_ATTEMPTS
     sleep: Callable[[float], None] = time.sleep
@@ -170,11 +192,12 @@ class ApiClient:
         content_length: int | None,
     ) -> Response:
         headers = {
-            "CF-Access-Client-Id": self.credentials.client_id,
-            "CF-Access-Client-Secret": self.credentials.client_secret,
             "X-DLS-Client": f"audio-processor/{__version__}",
             "Accept": "application/json",
         }
+        if self.credentials is not None:
+            headers["CF-Access-Client-Id"] = self.credentials.client_id
+            headers["CF-Access-Client-Secret"] = self.credentials.client_secret
         data: bytes | IO[bytes] | None
         with contextlib.ExitStack() as stack:
             if json_body is not None:
@@ -301,11 +324,19 @@ def local_lesson(audio: Path, output_dir: Path, profile: ProcessingProfile) -> L
     Raises:
         NotProcessedError: No completed lesson for this processing profile.
         OutputFileError: The lesson exists but is inconsistent or untranslated.
-        UploadError: Unsupported audio format.
+        UploadError: Unsupported audio format, or the file exceeds the upload limit.
     """
     content_type = CONTENT_TYPES.get(audio.suffix.lower())
     if content_type is None:
         raise UploadError(f"Unsupported audio format for upload: {audio.suffix or 'none'}.")
+    size = audio.stat().st_size
+    if size > MAX_AUDIO_BYTES:
+        raise UploadError(
+            f"The file exceeds the upload limit ({size} bytes; at most {MAX_AUDIO_BYTES} bytes, "
+            "95 MiB). Convert the source audio to MP3 or M4A before running batch: the lesson "
+            "identity and transcript timestamps belong to the exact audio file, so it must not "
+            "be re-encoded after processing."
+        )
     audio_sha256 = sha256_of(audio)
     lesson_id, transcript_id = lesson_identity(audio_sha256)
     directory = output_dir / LESSONS_DIR / lesson_id / profile.fingerprint
@@ -324,7 +355,7 @@ def local_lesson(audio: Path, output_dir: Path, profile: ProcessingProfile) -> L
         transcript_id=transcript_id,
         audio=audio,
         audio_sha256=audio_sha256,
-        audio_size=audio.stat().st_size,
+        audio_size=size,
         content_type=content_type,
         duration_ms=max(1, round(manifest.audio.duration_seconds * 1000)),
         transcript=transcript,

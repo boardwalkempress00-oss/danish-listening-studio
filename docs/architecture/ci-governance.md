@@ -36,17 +36,18 @@ This document describes the continuous integration (CI) pipeline and repository 
 flowchart LR
     trigger["Trigger<br/>pull_request to main<br/>push to main<br/>workflow_dispatch"]
 
-    subgraph parallel["Seven parallel validation jobs - no needs between them"]
+    subgraph parallel["Eight parallel validation jobs - no needs between them"]
         wv["workflow-validation<br/>actionlint 1.7.12 + shellcheck"]
         ml["markdown-lint<br/>markdownlint-cli2 0.24.2"]
         ss["secret-scanning<br/>Gitleaks 8.30.1, full history"]
         rv["repository-validation<br/>validate-repository.sh"]
         pq["python-quality<br/>uv lock, Ruff, mypy, pytest 90%,<br/>build, wheel smoke test<br/>pinned FFmpeg 9.1"]
         ts["typescript-quality<br/>npm ci, Biome, tsc, Vitest in workerd,<br/>Wrangler dry-run build"]
+        e2e["end-to-end<br/>Playwright Chromium against the<br/>local Worker stack"]
         tf["terraform-validation<br/>fmt, validate, mocked-provider tests"]
     end
 
-    gate["CI Quality Gate<br/>needs: all seven<br/>if: not cancelled<br/>evaluates toJSON of needs"]
+    gate["CI Quality Gate<br/>needs: all eight<br/>if: not cancelled<br/>evaluates toJSON of needs"]
     ruleset["Ruleset: Protect main<br/>required check: CI Quality Gate<br/>strict, PR required, no bypass"]
     main[("Protected main<br/>squash merge only")]
 
@@ -56,6 +57,7 @@ flowchart LR
     trigger --> rv
     trigger --> pq
     trigger --> ts
+    trigger --> e2e
     trigger --> tf
     wv --> gate
     ml --> gate
@@ -63,6 +65,7 @@ flowchart LR
     rv --> gate
     pq --> gate
     ts --> gate
+    e2e --> gate
     tf --> gate
     gate -->|"status check"| ruleset
     ruleset -->|"all rules pass"| main
@@ -77,7 +80,8 @@ flowchart LR
 | `secret-scanning` | Secret scanning (Gitleaks) | Scans the full Git history with default Gitleaks rules; findings are redacted in logs | 10 min |
 | `repository-validation` | Repository validation | Checks required directories, required documents, required ADR sections, and that nothing under `data/` is tracked | 5 min |
 | `python-quality` | Python Quality | Verifies the lockfile, lints, checks formatting and types, runs the full test suite with FFmpeg required and coverage ≥ 90%, builds the package and smoke-tests the installed wheel; uploads JUnit and coverage reports. See [section 3](#3-python-quality-job) | 15 min (FFmpeg install step: 5 min) |
-| `typescript-quality` | TypeScript Quality | Node 24.18.0; `npm ci` from `package-lock.json` (install scripts allowed only for the pinned esbuild and workerd versions listed in `allowScripts`), `biome ci`, strict type-check, Vitest for `packages/shared` and `apps/api` (API tests run in `workerd` with emulated D1 and R2), and a `wrangler deploy --dry-run` bundle build. No Cloudflare credentials | 15 min |
+| `typescript-quality` | TypeScript Quality | Node 24.18.0; `npm ci` from `package-lock.json` (install scripts allowed only for the pinned esbuild and workerd versions listed in `allowScripts`), `biome ci`, strict type-check, Vitest for `packages/shared`, `apps/web` (jsdom) and `apps/api` (in `workerd` with emulated D1 and R2), Node tests for the local scripts and `wrangler.jsonc`, then the web build and a `wrangler deploy --dry-run` bundle build. No Cloudflare credentials | 15 min |
+| `end-to-end` | End-to-end (Playwright) | `npm ci`, installs the Chromium version pinned by `@playwright/test` in the lockfile, then runs `npm run e2e -w apps/web`: Playwright starts the complete local stack (`npm start`: web build, Worker with emulated D1 and R2, local-only development authentication, synthetic lessons) and runs the browser tests on desktop and mobile viewports. Uploads the report and traces (synthetic data only) on failure. No Cloudflare credentials | 20 min |
 | `terraform-validation` | Terraform Validation | Terraform 1.15.8; `fmt -check`, `init -lockfile=readonly -backend=false`, `validate` for every environment and `terraform test` of the module with a mocked provider. No credentials, no state | 10 min |
 
 The jobs declare no `needs`, so GitHub schedules them concurrently. **Verified:** in PR #11 recovery run 46861045727 the five jobs started between 10:25:43 and 10:25:45 UTC, and the gate started only after all five completed (10:26:22).

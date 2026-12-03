@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "build": "wrangler deploy --dry-run --outdir dist --env dev",
+    "test": "vitest run && node --test \"test-node/*.test.mjs\"",
+    "build": "node scripts/build.mjs",
     "dev": "wrangler dev --env dev --local"
   },
   "dependencies": {

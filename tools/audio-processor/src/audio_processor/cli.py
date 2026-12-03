@@ -61,8 +61,8 @@ from audio_processor.translation import translate_transcript
 from audio_processor.upload import (
     API_URL_ENV,
     ApiClient,
-    Credentials,
     Uploader,
+    credentials_for,
     validate_api_url,
 )
 
@@ -906,8 +906,9 @@ def upload_command(
 
     Uses the original audio and the lesson that `batch` produced for the same model options.
     Authenticates with the Cloudflare Access service token in DLS_ACCESS_CLIENT_ID and
-    DLS_ACCESS_CLIENT_SECRET. Safe to repeat: uploaded lessons are skipped and interrupted
-    uploads resume.
+    DLS_ACCESS_CLIENT_SECRET; a local development API on 127.0.0.1, localhost or ::1
+    (`npm start`) needs no token. Files above 95 MiB are refused. Safe to repeat: uploaded
+    lessons are skipped and interrupted uploads resume.
     """
     try:
         files = discover_inputs(inputs, recursive=recursive)
@@ -919,7 +920,7 @@ def upload_command(
                 output_dir=output_dir, model=model, translation_model_path=translation_model_path
             )
         )
-        client = ApiClient(url, Credentials.from_environment(os.environ))
+        client = ApiClient(url, credentials_for(url, os.environ))
         uploader = Uploader(
             client,
             output_dir,

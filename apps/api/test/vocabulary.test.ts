@@ -79,4 +79,63 @@ describe("vocabulary", () => {
       ((await listed.json()) as { vocabulary: { id: string }[] }).vocabulary.map((v) => v.id),
     ).not.toContain(id);
   });
+
+  it("stores the sentence context with last-write-wins", async () => {
+    const f = await fixture();
+    await ingest(f);
+    const id = crypto.randomUUID();
+    const context = {
+      lesson_id: f.id,
+      segment_id: 0,
+      context_da: "Hej og velkommen.",
+      context_en: "Hello and welcome.",
+    };
+    const created = await call(`/api/v1/vocabulary/${id}`, {
+      json: entry({ ...context, english: null, client_updated_at: 10 }),
+    });
+    expect(created.status).toBe(200);
+    expect(await created.json()).toMatchObject({
+      applied: true,
+      entry: { ...context, english: null, client_updated_at: 10 },
+    });
+
+    const stale = await call(`/api/v1/vocabulary/${id}`, {
+      json: entry({ ...context, context_da: "Old", client_updated_at: 9 }),
+    });
+    expect(await stale.json()).toMatchObject({
+      applied: false,
+      entry: { context_da: "Hej og velkommen.", client_updated_at: 10 },
+    });
+
+    const cleared = await call(`/api/v1/vocabulary/${id}`, {
+      json: entry({ english: "welcome", context_en: null, client_updated_at: 11 }),
+    });
+    expect(await cleared.json()).toMatchObject({
+      applied: true,
+      entry: { english: "welcome", context_da: null, context_en: null },
+    });
+
+    await call(`/api/v1/vocabulary/${id}`, { json: entry({ ...context, client_updated_at: 12 }) });
+    const listed = (await (await call(`/api/v1/vocabulary?lesson_id=${f.id}`)).json()) as {
+      vocabulary: Record<string, unknown>[];
+    };
+    expect(listed.vocabulary).toEqual([
+      expect.objectContaining({
+        id,
+        context_da: "Hej og velkommen.",
+        context_en: "Hello and welcome.",
+      }),
+    ]);
+  });
+
+  it("validates the sentence context", async () => {
+    const id = crypto.randomUUID();
+    for (const bad of [{ context_da: "x".repeat(2001) }, { context_en: 5 }, { context: "x" }]) {
+      expect((await call(`/api/v1/vocabulary/${id}`, { json: entry(bad) })).status).toBe(422);
+    }
+    const longest = await call(`/api/v1/vocabulary/${id}`, {
+      json: entry({ context_da: "æ".repeat(2000), context_en: "y".repeat(2000) }),
+    });
+    expect(longest.status).toBe(200);
+  });
 });

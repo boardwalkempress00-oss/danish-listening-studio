@@ -18,6 +18,8 @@
 .DocumentRevisions-V100
 .VolumeIcon.icns
 Icon?
+# ...but not the web app icon folder (matched case-insensitively on macOS).
+!apps/web/public/icons/
 
 # --- Python ------------------------------------------------------------------
 # Virtual environments

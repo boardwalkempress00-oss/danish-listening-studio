@@ -12,6 +12,12 @@ export interface Env {
   MAX_AUDIO_BYTES: string;
   MAX_TRANSCRIPT_BYTES: string;
   MAX_STORAGE_BYTES: string;
+  /**
+   * Local development only: authenticates every request as this owner without Access.
+   * Never defined in wrangler.jsonc; passed with `wrangler dev --var`. Any other environment
+   * with this variable set refuses to serve.
+   */
+  DEV_AUTH_EMAIL?: string;
 }
 
 export interface Config {
@@ -24,9 +30,28 @@ export interface Config {
   maxAudioBytes: number;
   maxTranscriptBytes: number;
   maxStorageBytes: number;
+  /** Local development authentication identity (lowercased), or null. */
+  devAuthEmail: string | null;
 }
 
 const TEAM_DOMAIN = /^[a-z0-9][a-z0-9-]{0,62}\.cloudflareaccess\.com$/;
+const EMAIL = /^[^\s@,]{1,64}@[^\s@,]{1,253}$/;
+export const LOCAL_ENVIRONMENT = "local";
+
+/** The development identity. Fails closed outside the local environment. */
+function devAuthEmail(env: Env): string | null {
+  const value = (env.DEV_AUTH_EMAIL ?? "").trim().toLowerCase();
+  if (value.length === 0) {
+    return null;
+  }
+  if (env.ENVIRONMENT !== LOCAL_ENVIRONMENT) {
+    throw new Error("DEV_AUTH_EMAIL is only allowed in the local environment");
+  }
+  if (!EMAIL.test(value)) {
+    throw new Error("DEV_AUTH_EMAIL must be an email address");
+  }
+  return value;
+}
 
 function list(value: string | undefined, lowercase: boolean): Set<string> {
   return new Set(
@@ -69,6 +94,7 @@ export function readConfig(env: Env): Config {
       maxAudioBytes: positive(env.MAX_AUDIO_BYTES, "MAX_AUDIO_BYTES"),
       maxTranscriptBytes: positive(env.MAX_TRANSCRIPT_BYTES, "MAX_TRANSCRIPT_BYTES"),
       maxStorageBytes: positive(env.MAX_STORAGE_BYTES, "MAX_STORAGE_BYTES"),
+      devAuthEmail: devAuthEmail(env),
     };
   } catch (error) {
     throw new AppError("internal_error", "The service is not configured.", {

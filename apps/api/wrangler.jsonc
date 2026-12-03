@@ -10,6 +10,13 @@
   "workers_dev": false,
   "preview_urls": false,
   "observability": { "enabled": true },
+  // The web app (apps/web build output) is served by this Worker; only /api/* runs the Worker
+  // code first. `assets` is inheritable, so env.dev, env.test and env.prod use the same setting.
+  "assets": {
+    "directory": "../web/dist",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
   "d1_databases": [
     {
       "binding": "DB",

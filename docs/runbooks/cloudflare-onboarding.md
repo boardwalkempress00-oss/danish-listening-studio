@@ -20,7 +20,8 @@ Dashboard labels change from time to time. If a label differs, use the nearest e
 | 6 | [Terraform API token `dls-terraform`](#6-terraform-api-token-dls-terraform) into the credential file | Owner | Done (verified active) |
 | 7 | [Billing and usage notifications](#7-billing-and-usage-notifications) | Owner | Open |
 | 8 | [Deployment token `dls-deploy`](#8-deployment-token-dls-deploy) into the credential file | Owner | Open; Claude copies it to GitHub |
-| 9 | Status check, `terraform.tfvars`, `plan` for DEV; review | Claude, then the owner approves | Plan ready (9 to add, 0 to change or destroy); awaiting approval |
+| 9 | Status check, `terraform.tfvars`, `plan` for DEV; review | Claude, then the owner approves | Done: plan approved and applied 2026-12-03 (9 resources); `verify dev` passes; no drift; state backed up; GitHub `dev` environment configured |
+| 10 | First DEV deployment | Owner approves, Claude runs | Waiting for steps 7–8 and approval |
 
 ## Credential file
 
@@ -72,7 +73,7 @@ Each environment needs one hostname, protected by Access:
 Cloudflare documents a hostname-based Access application on a `workers.dev` hostname, and the Worker receives the `Cf-Access-Jwt-Assertion` header it validates. Two things to know:
 
 - **Browser Integrity Check:** workers.dev always runs it, and it rejects default library User-Agents (error 1010). The uploader and the scripts therefore send a descriptive User-Agent.
-- **If Cloudflare's API refused a workers.dev hostname** for a self-hosted application (one Cloudflare page says domains must belong to a zone), the fallback is Worker-level Access ("Protect this Worker"). The first `terraform apply` shows which applies.
+- **Confirmed for DEV (2026-12-03):** Cloudflare's API accepted the self-hosted application on `dls-api-dev.<subdomain>.workers.dev`. Enforcement can only be observed once a Worker exists on the hostname: until then workers.dev answers error 1042. `scripts/infra/terraform.sh verify dev` checks it after the first deployment. The Worker also validates the Access JWT itself, so a request that bypassed Access would still be refused.
 
 ## 6. Terraform API token `dls-terraform`
 

@@ -1,9 +1,9 @@
 // Tests scripts/infra/terraform.sh with a fake `terraform` and throwaway credential files.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -35,6 +35,7 @@ function setup(contents, { fileMode = 0o600, dirMode = 0o700 } = {}) {
   [[ "\${AWS_SECRET_ACCESS_KEY:-}" == "${SECRET}" ]] && echo "secret=intact"
   echo "endpoint=\${AWS_ENDPOINT_URL_S3:-}"
 } > "${root}/calls"
+if [[ "$*" == *"state pull"* ]]; then echo '{"version":4,"resources":[]}'; fi
 `,
   );
   chmodSync(fake, 0o755);
@@ -136,4 +137,16 @@ test("pushes the deployment token to GitHub on stdin only", () => {
     /DLS_DEPLOY_API_TOKEN is missing/,
   );
   assert.match(run(missing, ["push-deploy-token", "staging"]).stderr, /usage/);
+});
+
+test("backs up the state next to the credential file with private permissions", () => {
+  const ctx = setup(complete());
+  const result = run(ctx, ["backup-state", "dev"]);
+  assert.equal(result.status, 0, result.stderr);
+  const path = /saved to (\S+) /.exec(result.stdout)?.[1] ?? "";
+  assert.ok(path.startsWith(join(ctx.root, "config", "state-backups")), path);
+  assert.equal(statSync(path).mode & 0o777, 0o600);
+  assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
+  assert.match(readFileSync(path, "utf8"), /"version":4/);
+  assert.match(run(ctx, ["backup-state", "qa"]).stderr, /usage/);
 });

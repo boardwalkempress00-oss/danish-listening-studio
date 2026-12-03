@@ -15,12 +15,12 @@ Dashboard labels change from time to time. If a label differs, use the nearest e
 | 1 | Cloudflare account, R2 enabled | Owner | Done |
 | 2 | State bucket `dls-terraform-state` (Standard, public access disabled) and an R2 token for it only | Owner | Done |
 | 3 | [Credential file](#credential-file): account ID, S3 endpoint, R2 key ID and secret | Owner | Done. Verified read-only: the token reads only `dls-terraform-state`; the DEV backend is initialized |
-| 4 | [Zero Trust team domain and One-time PIN](#4-zero-trust-team-domain-and-one-time-pin) | Owner | Open |
+| 4 | [Zero Trust team domain and One-time PIN](#4-zero-trust-team-domain-and-one-time-pin) | Owner | Done (`danish-listening-studio.cloudflareaccess.com`, One-time PIN enabled) |
 | 5 | [Hostnames](#5-hostnames): workers.dev, kept separate from your other domains | Decided | `dls-api-<env>.<subdomain>.workers.dev` |
-| 6 | [Terraform API token `dls-terraform`](#6-terraform-api-token-dls-terraform) into the credential file | Owner | Open |
+| 6 | [Terraform API token `dls-terraform`](#6-terraform-api-token-dls-terraform) into the credential file | Owner | Done (verified active) |
 | 7 | [Billing and usage notifications](#7-billing-and-usage-notifications) | Owner | Open |
 | 8 | [Deployment token `dls-deploy`](#8-deployment-token-dls-deploy) into the credential file | Owner | Open; Claude copies it to GitHub |
-| 9 | Status check, `terraform.tfvars`, `plan` for DEV; review | Claude, then the owner approves | After 4 and 6 |
+| 9 | Status check, `terraform.tfvars`, `plan` for DEV; review | Claude, then the owner approves | Plan ready (9 to add, 0 to change or destroy); awaiting approval |
 
 ## Credential file
 

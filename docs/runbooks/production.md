@@ -25,8 +25,7 @@ On the owner's machine, with the credentials in `~/.config/danish-listening-stud
 
 ```sh
 scripts/infra/terraform.sh check                         # names only: which credentials are set
-cp infrastructure/terraform/environments/dev/terraform.tfvars.example \
-   infrastructure/terraform/environments/dev/terraform.tfvars   # real values; git-ignored
+scripts/infra/terraform.sh status --write-tfvars dev --email <owner email>   # git-ignored tfvars
 scripts/infra/terraform.sh dev init
 scripts/infra/terraform.sh dev plan -out=tfplan
 ```
@@ -38,8 +37,9 @@ scripts/infra/terraform.sh dev plan -out=tfplan
 
 ```sh
 scripts/infra/terraform.sh dev apply tfplan
-scripts/infra/terraform.sh dev state pull | gpg --symmetric --output ~/dls-backups/dev-$(date +%F).tfstate.gpg
+scripts/infra/terraform.sh backup-state dev    # copy in ~/.config/danish-listening-studio/state-backups (600)
 node scripts/deploy/configure-github.mjs dev   # copies outputs to GitHub; prints names only
+scripts/infra/terraform.sh push-deploy-token dev   # dls-deploy token -> GitHub secret (stdin)
 ```
 
 If not done yet, set the deployment token with `gh secret set CLOUDFLARE_API_TOKEN --env dev`.
@@ -119,7 +119,7 @@ Follow [Cloudflare deployment, step 6](cloudflare-deployment.md#6-upload-process
 | Faulty migration | Migrations are forward-only. Write a corrective migration and deploy it |
 | Corrupted or lost D1 data | D1 Time Travel restores to any minute in the last 7 days (Workers Free), or to the bookmark in the deploy summary. Run `npx wrangler d1 time-travel restore dls-<env> --bookmark <bookmark>` (or `--timestamp`). Changes written after that point are lost, so restore only after approval |
 | Lost R2 objects | R2 has no versioning. Lessons are re-uploaded from the local batch outputs, which are the source of truth: `audio-processor upload` is idempotent |
-| Lost Terraform state | Restore the encrypted backup with `terraform state push`. Without one, `terraform import` each resource |
+| Lost Terraform state | Restore the latest backup with `scripts/infra/terraform.sh <env> state push <file>`. Without one, `terraform import` each resource |
 | Leaked token | Delete it in the dashboard (API token) or run `terraform apply -replace=…service_token.<name>` (service token). Then re-run `configure-github.mjs` |
 
 ## 8. Routine maintenance

@@ -25,7 +25,7 @@ It runs for one person, on free tiers, from a public GitHub repository, so workf
    - State locking uses `use_lockfile`, which relies on R2's support for conditional `PutObject` (`If-None-Match`).
    - The bucket is created once in the dashboard and reached with an R2 token scoped to that one bucket (Object Read & Write).
    - **Local credentials:** all Terraform credentials live in `~/.config/danish-listening-studio/cloudflare.env`, outside the repository, in a directory with mode 700 and a file with mode 600. `scripts/infra/terraform.sh` parses it (it never executes it) and refuses wrong permissions, unknown names, placeholders, an endpoint for another account, and a location inside a Git repository. It passes the values to Terraform as environment variables only (`AWS_*`, `AWS_ENDPOINT_URL_S3`, `TF_VAR_account_id`, `CLOUDFLARE_API_TOKEN`), never as arguments, and prints names only.
-   - The state holds the service-token secrets, so the owner also keeps an encrypted backup, made with `terraform state pull` before each apply.
+   - The state holds the service-token secrets. After each apply, `scripts/infra/terraform.sh backup-state <env>` keeps a copy next to the credential file, with the same protection: directory 700, file 600, outside Git.
    - `prevent_destroy` guards the D1 database and the R2 media bucket.
 3. **Three credentials, each with one purpose:**
 

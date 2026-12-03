@@ -6,6 +6,9 @@
 #   scripts/infra/terraform.sh dev init
 #   scripts/infra/terraform.sh dev plan -out=tfplan
 #   scripts/infra/terraform.sh check        # validates the credential file, prints names only
+#   scripts/infra/terraform.sh verify-r2 [--other-bucket <name>]   # read-only R2 access check
+#   scripts/infra/terraform.sh status [--write-tfvars <env> --email <owner>]   # read-only account status
+#   scripts/infra/terraform.sh push-deploy-token <dev|test|prod>   # DLS_DEPLOY_API_TOKEN -> GitHub secret
 #
 # Credential file: $DLS_CREDENTIALS_FILE, default ~/.config/danish-listening-studio/cloudflare.env
 # (template: scripts/infra/cloudflare.env.example). It must belong to you, with mode 600 in a
@@ -14,7 +17,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 FILE="${DLS_CREDENTIALS_FILE:-${HOME}/.config/danish-listening-studio/cloudflare.env}"
-ALLOWED=(CLOUDFLARE_ACCOUNT_ID R2_S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY CLOUDFLARE_API_TOKEN)
+ALLOWED=(CLOUDFLARE_ACCOUNT_ID R2_S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY CLOUDFLARE_API_TOKEN DLS_DEPLOY_API_TOKEN)
 # Needed for every Terraform command (state access) and for plan/apply (provider).
 STATE_NAMES=(CLOUDFLARE_ACCOUNT_ID R2_S3_ENDPOINT AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY)
 
@@ -47,6 +50,7 @@ v_R2_S3_ENDPOINT=""
 v_AWS_ACCESS_KEY_ID=""
 v_AWS_SECRET_ACCESS_KEY=""
 v_CLOUDFLARE_API_TOKEN=""
+v_DLS_DEPLOY_API_TOKEN=""
 line_number=0
 while IFS= read -r line || [[ -n "${line}" ]]; do
   line_number=$((line_number + 1))
@@ -91,14 +95,36 @@ else
   unset CLOUDFLARE_API_TOKEN
   provider="missing (needed for plan and apply)"
 fi
-unset v_CLOUDFLARE_ACCOUNT_ID v_R2_S3_ENDPOINT v_AWS_ACCESS_KEY_ID v_AWS_SECRET_ACCESS_KEY v_CLOUDFLARE_API_TOKEN
+deploy_token="${v_DLS_DEPLOY_API_TOKEN}"
+present DLS_DEPLOY_API_TOKEN && deploy="set" || deploy="missing (needed for GitHub deployments)"
+unset v_CLOUDFLARE_ACCOUNT_ID v_R2_S3_ENDPOINT v_AWS_ACCESS_KEY_ID v_AWS_SECRET_ACCESS_KEY v_CLOUDFLARE_API_TOKEN v_DLS_DEPLOY_API_TOKEN
 
 environment="${1:-}"
 if [[ "${environment}" == "check" ]]; then
   echo "Credential file ${FILE}: OK (mode 600, outside Git)."
   echo "  CLOUDFLARE_ACCOUNT_ID, R2_S3_ENDPOINT, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY: set"
   echo "  CLOUDFLARE_API_TOKEN: ${provider}"
+  echo "  DLS_DEPLOY_API_TOKEN: ${deploy}"
   exit 0
+fi
+if [[ "${environment}" == "push-deploy-token" ]]; then
+  target="${2:-}"
+  [[ "${target}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh push-deploy-token <dev|test|prod>"
+  [[ "${deploy}" == "set" ]] || fail "DLS_DEPLOY_API_TOKEN is missing in ${FILE}"
+  # printf is a shell builtin: the token reaches gh on stdin, never in a process argument list.
+  printf '%s' "${deploy_token}" | gh secret set CLOUDFLARE_API_TOKEN --env "${target}"
+  echo "GitHub secret CLOUDFLARE_API_TOKEN set for environment ${target} (value not shown)."
+  exit 0
+fi
+unset deploy_token
+if [[ "${environment}" == "status" ]]; then
+  shift
+  exec node "${ROOT}/scripts/infra/cloudflare-status.mjs" "$@"
+fi
+if [[ "${environment}" == "verify-r2" ]]; then
+  # Read-only R2 check of the state credentials (scripts/infra/r2-check.mjs).
+  shift
+  exec node "${ROOT}/scripts/infra/r2-check.mjs" "$@"
 fi
 [[ "${environment}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh <dev|test|prod|check> <terraform arguments...>"
 shift

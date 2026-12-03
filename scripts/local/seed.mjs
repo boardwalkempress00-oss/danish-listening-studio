@@ -5,6 +5,7 @@
 //
 //   node scripts/local/seed.mjs [--api http://127.0.0.1:8787]
 import { pathToFileURL } from "node:url";
+import { USER_AGENT } from "../lib/http.mjs";
 import { syntheticLessons } from "./synthetic.mjs";
 
 export { send };
@@ -22,7 +23,7 @@ export function apiOrigin(value) {
 }
 
 async function send(api, method, path, { body, type, auth = {} } = {}) {
-  const headers = { ...CLIENT, ...auth, Accept: "application/json" };
+  const headers = { ...CLIENT, ...auth, "User-Agent": USER_AGENT, Accept: "application/json" };
   if (type !== undefined) headers["Content-Type"] = type;
   // redirect: "manual" — an Access login redirect is a failure, never followed.
   const response = await fetch(`${api}/api/v1${path}`, {

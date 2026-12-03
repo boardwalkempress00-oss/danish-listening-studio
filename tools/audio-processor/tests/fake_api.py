@@ -100,6 +100,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        agent = self.headers.get("User-Agent") or ""
+        if agent == "" or agent.startswith("Python-urllib"):
+            # Like Cloudflare's Browser Integrity Check on workers.dev (error 1010), which rejects
+            # default library user agents before Access or the Worker see the request.
+            data = b"error code: 1010"
+            self.send_response(403)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if api.login_redirect:
             self.send_response(302)
             self.send_header("Location", "https://team.cloudflareaccess.com/cdn-cgi/access/login")

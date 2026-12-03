@@ -77,7 +77,7 @@ It runs for one person, on free tiers, from a public GitHub repository, so workf
    - The Worker refuses uploads above its quota (507), and monitoring warns at 80%.
    - The account stays on Workers Free, where exceeding a limit fails requests instead of billing.
    - Billing notifications in the dashboard are part of onboarding.
-10. **Hostnames:** each environment uses either a custom domain on a Cloudflare zone, or its `dls-api-<env>.<subdomain>.workers.dev` hostname. Either way, it is protected by a hostname-based Access application, and preview URLs stay disabled.
+10. **Hostnames:** the owner chose workers.dev hostnames, which keep the app separate from their other domains. workers.dev always applies Cloudflare's Browser Integrity Check, so every script and the uploader send a descriptive `User-Agent`. Each environment uses either a custom domain on a Cloudflare zone, or its `dls-api-<env>.<subdomain>.workers.dev` hostname. Either way, it is protected by a hostname-based Access application, and preview URLs stay disabled.
 11. **Defects fixed in this milestone:**
     - **Vocabulary tombstones on the server (migration `0003`):** a deleted ID is never recreated, and a later write gets 410 `gone`.
     - **Sign-out:** sends the user to the Access logout and first removes all local data.

@@ -8,6 +8,7 @@
 // version, that the monitor token cannot read private data, and that the web app shell and
 // PWA files are served. Retries while a new deployment propagates.
 import { pathToFileURL } from "node:url";
+import { USER_AGENT } from "../lib/http.mjs";
 
 const ANONYMOUS_BLOCKED = new Set([301, 302, 303, 307, 308, 401, 403]);
 
@@ -26,7 +27,11 @@ export async function checkOnce({ url, environment, version, credentials, fetch 
     "CF-Access-Client-Secret": credentials.clientSecret,
   };
   const get = (path, headers = {}) =>
-    fetch(new URL(path, base), { headers, redirect: "manual", cache: "no-store" });
+    fetch(new URL(path, base), {
+      headers: { "User-Agent": USER_AGENT, ...headers },
+      redirect: "manual",
+      cache: "no-store",
+    });
 
   for (const path of ["/api/v1/health", "/"]) {
     const response = await get(path);

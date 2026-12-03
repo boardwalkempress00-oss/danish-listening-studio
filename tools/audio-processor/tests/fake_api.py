@@ -34,6 +34,8 @@ class FakeApi:
     login_redirect: bool = False
     html_status: int | None = None
     never_ready: bool = False
+    #: Local development API: authenticates without Access and rejects Access headers.
+    anonymous: bool = False
 
     def fail(self, route: str, *statuses: int | str) -> None:
         """Answers the next requests to ``route`` (for example ``PUT audio``) with ``statuses``;
@@ -103,10 +105,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", "https://team.cloudflareaccess.com/cdn-cgi/access/login")
             self.end_headers()
             return
-        if (
-            self.headers.get("CF-Access-Client-Id") != CLIENT_ID
-            or self.headers.get("CF-Access-Client-Secret") != CLIENT_SECRET
-        ):
+        access = (
+            self.headers.get("CF-Access-Client-Id"),
+            self.headers.get("CF-Access-Client-Secret"),
+        )
+        expected = (None, None) if api.anonymous else (CLIENT_ID, CLIENT_SECRET)
+        if access != expected:
             self._reply(*_error("unauthenticated", 401))
             return
         if self.command != "GET" and not self.headers.get("X-DLS-Client"):

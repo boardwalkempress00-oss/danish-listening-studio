@@ -3,6 +3,7 @@ import type { Config } from "./config.ts";
 import { AppError } from "./errors.ts";
 
 export const ACCESS_JWT_HEADER = "Cf-Access-Jwt-Assertion";
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 /** owner: the learner (an allowed email). uploader: the local processor's service token. */
 export type Role = "owner" | "uploader";
@@ -49,13 +50,24 @@ function principalFor(payload: JWTPayload, config: Config): Principal {
 /**
  * Verifies the Cloudflare Access JWT (RS256 signature against the team's keys, issuer,
  * audience, expiry). Identity headers such as Cf-Access-Authenticated-User-Email are never
- * trusted on their own.
+ * trusted on their own. In the local environment only, DEV_AUTH_EMAIL replaces Access.
  */
 export async function authenticate(
   request: Request,
   config: Config,
   resolveKeys: KeyResolver,
 ): Promise<Principal> {
+  if (config.devAuthEmail !== null) {
+    // Local development only: readConfig rejects DEV_AUTH_EMAIL in any other environment,
+    // and as a second guard it is accepted only for requests to a loopback hostname.
+    if (!LOOPBACK_HOSTS.has(new URL(request.url).hostname)) {
+      throw new AppError(
+        "forbidden",
+        "Development authentication is only accepted on loopback addresses.",
+      );
+    }
+    return { role: "owner", subject: config.devAuthEmail };
+  }
   const token = request.headers.get(ACCESS_JWT_HEADER);
   if (token === null || token.length === 0) {
     throw new AppError("unauthenticated", "Authentication required.");

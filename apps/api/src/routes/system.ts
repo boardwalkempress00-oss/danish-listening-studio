@@ -1,4 +1,4 @@
-import type { Health, Usage } from "@dls/shared";
+import { type Health, type Me, sha256Hex, type Usage } from "@dls/shared";
 import { Hono } from "hono";
 import { type AppEnv, allow } from "../app.ts";
 import { storedBytes } from "../lessons.ts";
@@ -37,4 +37,18 @@ systemRoutes.get("/usage", async (c) => {
   const { bytes, lessons } = await storedBytes(c.env.DB);
   const usage: Usage = { stored_bytes: bytes, quota_bytes: c.var.config.maxStorageBytes, lessons };
   return c.json(usage);
+});
+
+/** The caller's identity; `user_key` lets clients namespace offline data per user. */
+systemRoutes.get("/me", async (c) => {
+  const { role, subject } = allow(c, "owner", "uploader");
+  const digest = await sha256Hex(new TextEncoder().encode(subject) as Uint8Array<ArrayBuffer>);
+  const me: Me = {
+    role,
+    email: role === "owner" ? subject : null,
+    user_key: digest.slice(0, 16),
+    environment: c.var.config.environment,
+    dev_auth: c.var.config.devAuthEmail !== null,
+  };
+  return c.json(me);
 });

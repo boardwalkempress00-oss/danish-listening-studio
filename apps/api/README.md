@@ -7,6 +7,7 @@ Cloudflare Worker (Hono, TypeScript) that owns all access to D1 and R2. Design: 
 | Method and path                                    | Role            | Purpose                                                                    |
 | -------------------------------------------------- | --------------- | -------------------------------------------------------------------------- |
 | `GET /health`                                      | owner, uploader | D1 and R2 probe; 503 if degraded                                           |
+| `GET /me`                                          | owner, uploader | Role, email (owner), `user_key`, environment, `dev_auth`                   |
 | `GET /usage`                                       | owner           | Stored bytes and quota                                                     |
 | `GET /lessons`, `GET /podcasts`                    | owner           | Library of `ready` lessons                                                 |
 | `GET /lessons/:id`                                 | owner, uploader | Lesson metadata and ingestion status                                       |
@@ -19,9 +20,19 @@ Cloudflare Worker (Hono, TypeScript) that owns all access to D1 and R2. Design: 
 | `GET`/`HEAD /lessons/:id/audio`                    | owner           | Audio with single-range `206`/`416`, ETag, `If-Range`                      |
 | `GET /lessons/:id/transcript`                      | owner           | Bilingual transcript                                                       |
 | `GET /progress`, `GET`/`PUT /lessons/:id/progress` | owner           | Playback progress, last write by client time wins                          |
-| `GET /vocabulary`, `PUT`/`DELETE /vocabulary/:id`  | owner           | Vocabulary entries (client UUIDs)                                          |
+| `GET /vocabulary`, `PUT`/`DELETE /vocabulary/:id`  | owner           | Vocabulary entries (client UUIDs) with optional sentence context           |
 
 Every request needs a valid Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`); state-changing requests also need `X-DLS-Client`. Errors have the shape `{"error":{"code","message","request_id","details?"}}` with a stable `code` (see `src/errors.ts`). Logs are JSON lines without tokens or transcript text.
+
+### Identity, development authentication and vocabulary context
+
+- `GET /me` returns `{role, email, user_key, environment, dev_auth}`. `email` is null for the uploader. `user_key` is the first 16 hex digits of SHA-256 of the principal's subject; the web app namespaces offline storage with it.
+- **Development authentication (local only).** When `ENVIRONMENT` is `local` and the variable `DEV_AUTH_EMAIL` holds an email, every `/api/v1` request is authenticated as that owner (lowercased) without a JWT; `X-DLS-Client` is still required on state-changing requests and request logs carry `dev_auth: true`. It fails closed: with `DEV_AUTH_EMAIL` set in any other environment the Worker answers every API request with 500 `internal_error`. The variable is never in `wrangler.jsonc` (a Node test enforces this); `npm start` passes it with `wrangler dev --var`. See the [local development runbook](../../docs/runbooks/local-development.md).
+- **Vocabulary context.** `PUT /vocabulary/:id` accepts optional `context_da` (the Danish sentence the word came from) and `context_en` (its machine translation), each a string of at most 2000 characters or null; `english` stays the learner's own meaning. Migration `0002_vocabulary_context.sql` adds the columns.
+
+## Static web app
+
+The Worker also serves the web app (`apps/web/dist`) as [Workers static assets](https://developers.cloudflare.com/workers/static-assets/) with single-page-application fallback; only `/api/*` runs the Worker first. `assets` is set at the top level and inherited by every environment. When `apps/web/dist` does not exist, `npm run build -w apps/api` bundles with an empty placeholder directory.
 
 ## Configuration
 
@@ -31,7 +42,8 @@ Bindings `DB` (D1) and `MEDIA` (R2) and the variables in `wrangler.jsonc` (`ACCE
 
 ```sh
 npm ci                     # repository root
-npm test                   # Vitest in workerd with emulated D1 and R2
+npm test                   # Vitest in workerd with emulated D1 and R2, plus Node config checks
+npm start                  # repository root: local environment, see the runbook
 npm run typecheck
 npx biome ci .
 npm run build -w apps/api  # wrangler deploy --dry-run bundle into dist/

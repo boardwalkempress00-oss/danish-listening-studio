@@ -67,6 +67,8 @@ export interface CallOptions {
   body?: BodyInit;
   env?: Partial<Record<string, string>>;
   withoutClientHeader?: boolean;
+  /** Request origin (default https://api.test); development authentication needs loopback. */
+  origin?: string;
 }
 
 /** Sends a request through the Worker's fetch handler with a signed Access JWT. */
@@ -90,7 +92,8 @@ export async function call(path: string, options: CallOptions = {}): Promise<Res
     headers.set("Content-Type", "application/json");
     body = JSON.stringify(options.json);
   }
-  const request = new Request(`https://api.test${path}`, { method, headers, body: body ?? null });
+  const origin = options.origin ?? "https://api.test";
+  const request = new Request(`${origin}${path}`, { method, headers, body: body ?? null });
   const context = createExecutionContext();
   const response = await worker.fetch(request, { ...env, ...options.env }, context);
   await waitOnExecutionContext(context);

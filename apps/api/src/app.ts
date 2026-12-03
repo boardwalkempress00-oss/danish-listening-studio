@@ -63,6 +63,7 @@ export function createApp(options: { keys?: KeyResolver } = {}): Hono<AppEnv> {
       status: c.res.status,
       duration_ms: Date.now() - started,
       role: principal?.role ?? null,
+      dev_auth: typeof (c.var.config as Config | undefined)?.devAuthEmail === "string",
       error_code: c.res.headers.get("X-Error-Code"),
     });
   });

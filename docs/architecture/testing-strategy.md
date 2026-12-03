@@ -2,7 +2,7 @@
 
 How the audio processor is tested, how tests are organized and isolated, and which quality gates CI enforces. TypeScript and Terraform tests are summarized in [section 12](#12-typescript-and-terraform-tests).
 
-> **Status (Milestone 2, 2026-12-03):** 929 Python tests (100% line and branch coverage); Milestone 2 added 34 tests for `audio-processor upload` against an in-process fake API. TypeScript: 46 tests in `packages/shared` and 66 in `apps/api`. Terraform: 4 module tests with a mocked provider.
+> **Status (Milestones 3 and 4, 2026-12-03):** 939 Python tests (100% line and branch coverage; 10 more upload tests for loopback use and the size limit). TypeScript: 49 in `packages/shared`, 61 in `apps/web`, 80 in `apps/api` plus 5 Node configuration checks, 9 for the local scripts. Playwright: 6 end-to-end tests, each on a desktop and a mobile viewport. Terraform: 4 module tests.
 >
 > **Status (Milestone 1, 2026-12-03):** 895 automated tests with 100% line and branch coverage. Milestone 1 added 135 tests for translation, the OPUS-MT adapter, the resource guard, batch processing and the `translate` and `batch` commands. Locally on macOS arm64 with the `mlx` and `translate` extras, all 895 pass. On Linux CI, 5 skips are expected: the `mlx` test, the 2 `translate` tests and the 2 macOS-only system-probe checks.
 >
@@ -74,25 +74,25 @@ Counts are actual collected test cases (parametrized cases counted individually)
 | `test_batch.py` | 44 | Subprocess (30, scripted fake worker) and unit: identity, idempotent resume, deduplication, retries, resource stops, quality warnings, processing-profile fingerprints, completed-lesson integrity, private output location, lock |
 | `test_batch_worker.py` | 11 | Unit (1 security): stage execution, failure results, offline guard |
 | `test_cli_bilingual.py` | 16 | CLI (1 security): translate and batch commands, exit codes, summaries |
-| `test_upload.py` | 34 | Unit and integration against a loopback fake API (22 `subprocess`, 4 security, 4 CLI): protocol order, resume, retries and backoff, redirect refusal, profile matching, integrity, reports |
-| **Total** | **929** | |
+| `test_upload.py` | 44 | Unit and integration against a loopback fake API (25 `subprocess`, 5 security, 5 CLI): protocol order, resume, retries and backoff, redirect refusal, profile matching, integrity, reports |
+| **Total** | **939** | |
 
 Overlapping classifications (by marker):
 
 | Marker | Tests | Overlaps |
 | --- | --- | --- |
 | `ffmpeg` | 97 | 28 are also `cli`, 28 also `security`, 14 also `subprocess` |
-| `subprocess` | 113 | 14 also `ffmpeg` (benchmark workers on synthetic audio); 24 run Git (21 in temporary repositories); 36 run batch workers or supervised stages; 22 run the uploader against a loopback HTTP server |
+| `subprocess` | 116 | 14 also `ffmpeg` (benchmark workers on synthetic audio); 24 run Git (21 in temporary repositories); 36 run batch workers or supervised stages; 25 run the uploader against a loopback HTTP server |
 | `mlx` | 1 | none |
 | `translate` | 2 | none |
 | `contract` | 72 | all are fast unit-level tests |
-| `cli` | 140 | spans unit and integration; 20 for the benchmark CLI |
-| `security` | 149 | 121 fast, 28 need FFmpeg |
-| none of `ffmpeg`, `subprocess`, `mlx`, `translate` | 730 | the fast suite |
+| `cli` | 141 | spans unit and integration; 20 for the benchmark CLI |
+| `security` | 150 | 122 fast, 28 need FFmpeg |
+| none of `ffmpeg`, `subprocess`, `mlx`, `translate` | 737 | the fast suite |
 
-Counting each test once (FFmpeg first): 730 fast + 97 `ffmpeg` + 99 `subprocess` only + 1 `mlx` + 2 `translate` = 929.
+Counting each test once (FFmpeg first): 737 fast + 97 `ffmpeg` + 102 `subprocess` only + 1 `mlx` + 2 `translate` = 939.
 
-At the start of Step 3.7A there were 411 tests, 52 of them FFmpeg-dependent. Step 3.7A added 4 tests (1 FFmpeg), giving 415 and 53. The final review replaced 1 FFmpeg interruption test with 3 more precise ones and added 3 `safe_output` cases, giving 420 and 55. Step 3.9.2 added 197 benchmark tests (28 FFmpeg), giving 617 and 83. Step 3.9.3A added 21 reliability regression tests (7 FFmpeg), giving 638 and 90. Step 3.9.4A added 23 provenance tests (2 FFmpeg), giving 661 and 92. The benchmark CLI terminal fix, Step 3.9.6E.2 (model registry, model selection and MLX cache limit) and Step 3.9.6E.3A (CI terminal-wrapping regressions) added 99 tests (5 FFmpeg), giving 760 and 97. Milestone 1 added 135 tests (no FFmpeg), giving 895 and 97. Milestone 2 added 34 upload tests (no FFmpeg), giving 929 and 97.
+At the start of Step 3.7A there were 411 tests, 52 of them FFmpeg-dependent. Step 3.7A added 4 tests (1 FFmpeg), giving 415 and 53. The final review replaced 1 FFmpeg interruption test with 3 more precise ones and added 3 `safe_output` cases, giving 420 and 55. Step 3.9.2 added 197 benchmark tests (28 FFmpeg), giving 617 and 83. Step 3.9.3A added 21 reliability regression tests (7 FFmpeg), giving 638 and 90. Step 3.9.4A added 23 provenance tests (2 FFmpeg), giving 661 and 92. The benchmark CLI terminal fix, Step 3.9.6E.2 (model registry, model selection and MLX cache limit) and Step 3.9.6E.3A (CI terminal-wrapping regressions) added 99 tests (5 FFmpeg), giving 760 and 97. Milestone 1 added 135 tests (no FFmpeg), giving 895 and 97. Milestone 2 added 34 upload tests (no FFmpeg), giving 929 and 97. Milestones 3 and 4 added 10 upload tests (no FFmpeg), giving 939 and 97.
 
 ## 3. Markers and commands
 
@@ -304,7 +304,10 @@ The MLX test and real-model end-to-end runs remain local, opt-in checks on Apple
 | Suite | Runner | Tests | What it covers |
 | --- | --- | --- | --- |
 | `packages/shared` | Vitest (Node) | 46 | Transcript validator: differential tests against Ajv with the canonical JSON Schema on valid and invalid corpora, relational invariants, untranslated segments; lesson and transcript identity against vectors produced by the Python processor |
-| `apps/api` | Vitest in `workerd` (`@cloudflare/vitest-plugin`) with emulated D1 and R2, migrations applied per test file | 66 | Access JWT verification (forged, expired, wrong audience or issuer, unknown key, unauthorised roles), CSRF header, ingestion protocol and idempotency, integrity and quota failures, Range and conditional requests, library, deletion safeguards, progress and vocabulary ordering |
+| `apps/api` | Vitest in `workerd` (`@cloudflare/vitest-plugin`) with emulated D1 and R2, migrations applied per test file; plus Node checks of `wrangler.jsonc` | 80 + 5 | Access JWT verification (forged, expired, wrong audience or issuer, unknown key, unauthorised roles), CSRF header, ingestion protocol and idempotency, integrity and quota failures, Range and conditional requests, library, deletion safeguards, progress and vocabulary ordering |
+| `apps/web` | Vitest with jsdom, fake IndexedDB and an in-memory Cache Storage | 61 | Timeline mapping (zero-duration words, gaps, overlaps), player controller (clock, seek, speed, repeat), sync (offline queue, last-write-wins, tombstones), verified downloads and per-user isolation, UI flows (highlighting, click to seek, repeat, speed preference, saving and editing vocabulary, session expiry, offline fallback) |
+| `apps/web/e2e` | Playwright (Chromium, desktop and Pixel 7 viewports) against `npm start` | 6 × 2 | Ingestion-to-playback with synthetic lessons, word highlighting, seeking, speed persistence, sentence repeat, vocabulary sync, download then offline playback and seeking, progress sync on reconnect, CSRF rejection |
+| `scripts/local` | `node --test` | 9 | Synthetic lessons are valid transcripts with the intended edge cases; seeding is idempotent and refuses non-loopback URLs |
 | `infrastructure/terraform/modules/environment` | `terraform test` with `mock_provider` | 4 | Environment-scoped naming and plan-time attributes; rejection of empty owner emails, invalid hostnames and unknown environment names |
 
 JWTs in the API tests are signed with a locally generated RSA key served from a mocked JWKS endpoint; no request leaves the runtime. Commands: `npm test` (both TypeScript suites), `npm run typecheck`, `npx biome ci .`, and the Terraform commands in the [Terraform README](../../infrastructure/terraform/README.md#validation-no-credentials-needed).

@@ -14,6 +14,8 @@ Machine-learning models used by Danish Listening Studio. They are not distribute
 
 > Translations by OPUS-MT (Helsinki-NLP), licensed under CC-BY-4.0.
 
+The web app shows this credit, with links to OPUS-MT and the licence, in the footer of every page.
+
 ## Transcription: Whisper
 
 - **Model:** [`mlx-community/whisper-medium-mlx`](https://huggingface.co/mlx-community/whisper-medium-mlx), revision `7fc08c4eac4c316526498f147dfdee6f6303f975`. This is an MLX conversion of OpenAI's Whisper Medium.

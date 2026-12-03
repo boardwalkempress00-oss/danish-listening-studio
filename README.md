@@ -2,7 +2,16 @@
 
 A personal, AI-assisted Danish listening-practice application. Import Danish audio, generate a word-timestamped Danish transcript and a synchronized English translation, then practise with transcript-highlighted playback, sentence repetition and speed control — online or offline on iPhone.
 
-> **Status: in development.** The local bilingual processor (Milestone 1) and the Cloudflare backend code (Milestone 2) are implemented and tested locally; no cloud resources are provisioned or deployed yet. The web player is not started. See [Current project status](#current-project-status).
+> **Status: in development.** The local bilingual processor, the Cloudflare backend, the bilingual web player and the offline PWA (Milestones 1–4) are implemented and run locally with one command. No cloud resources are provisioned or deployed yet. See [Quick start](#quick-start) and [Current project status](#current-project-status).
+
+## Quick start
+
+```sh
+npm ci
+npm start        # then open http://127.0.0.1:8787
+```
+
+This builds the web app and starts the Worker with emulated D1 and R2, local-only development authentication and three synthetic bilingual lessons. No Cloudflare account is needed. Details, resetting and importing a privately processed real lesson: [local development runbook](docs/runbooks/local-development.md).
 
 ## Vision and objectives
 
@@ -24,10 +33,10 @@ A personal, AI-assisted Danish listening-practice application. Import Danish aud
 | FR2 | Generate Danish transcripts with word-level timestamps | Implemented (local processor) |
 | FR3 | Generate English translations synchronized to Danish segments | Implemented (segment level, local OPUS-MT) |
 | FR4 | Batch audio processing | Implemented (guarded, idempotent, resumable) |
-| FR5 | Synchronized audio playback with transcript highlighting | Planned |
-| FR6 | Sentence repetition and playback speed adjustment | Planned |
-| FR7 | Offline listening on iPhone | Planned |
-| FR8 | Learning progress synchronized across devices | API implemented (last-write-wins by client timestamp); client planned |
+| FR5 | Synchronized audio playback with transcript highlighting | Implemented (word and segment highlighting, click to seek) |
+| FR6 | Sentence repetition and playback speed adjustment | Implemented |
+| FR7 | Offline listening on iPhone | Implemented (explicit downloads, installable PWA); not yet verified on a device |
+| FR8 | Learning progress synchronized across devices | Implemented (offline queue, newest client write wins) |
 
 ## Technology stack
 
@@ -86,6 +95,7 @@ The full design is in [docs/architecture/overview.md](docs/architecture/overview
 - [ADR 0006 — Whisper model selection and bounded MLX cache](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)
 - [ADR 0007 — Local translation and guarded batch](docs/architecture/adr/0007-local-translation-and-guarded-batch.md)
 - [ADR 0008 — Cloudflare backend and idempotent ingestion](docs/architecture/adr/0008-cloudflare-backend-and-ingestion.md)
+- [ADR 0009 — Web player, offline storage and local development stack](docs/architecture/adr/0009-web-player-and-offline-pwa.md)
 
 How the code is tested, and the CI quality gates for the Python processor, are described in [docs/architecture/testing-strategy.md](docs/architecture/testing-strategy.md). The local transcription command line tool is documented in the [audio processor CLI runbook](docs/runbooks/audio-processor-cli.md), and the model benchmark harness in the [Whisper benchmark runbook](docs/runbooks/whisper-benchmark.md). Benchmark results and the evidence for the production model choice are in the [Whisper benchmark evaluation](docs/architecture/whisper-benchmark-evaluation.md). The public transcript format is defined in [docs/architecture/transcript-data-contract.md](docs/architecture/transcript-data-contract.md), with its JSON Schema in [packages/shared/schemas/](packages/shared/schemas/).
 
@@ -98,7 +108,7 @@ CI and branch governance are documented in [docs/architecture/ci-governance.md](
 ```text
 .
 ├── apps/
-│   ├── web/                 # React + Vite PWA (planned)
+│   ├── web/                 # React + Vite PWA: library, player, vocabulary, offline
 │   └── api/                 # Cloudflare Workers + Hono API, D1 migrations
 ├── packages/
 │   └── shared/              # Shared contracts: transcript JSON Schema, TypeScript validator, identity, API types
@@ -142,9 +152,9 @@ Phases are sequential targets, not commitments to dates.
 | 2. Infrastructure | Terraform for D1, R2, Workers and Access per environment; state backend | Implemented (Milestone 2), validated offline; not applied (needs account approval). Local state; remote backend planned |
 | 3. Audio processor | FFmpeg normalization, Whisper transcription with word timestamps, translation, batch mode | Implemented (Milestone 1): transcription (Whisper Medium), local translation (OPUS-MT), guarded idempotent batch mode. Real-model bilingual smoke test passed ([runbook, section 8](docs/runbooks/bilingual-batch.md#8-measured-behaviour-milestone-1-smoke-test-2026-12-03)) |
 | 4. API | Hono API for library, media streaming, transcripts and progress; D1 schema and migrations | Implemented (Milestone 2): Access JWT verification, idempotent ingestion, Range streaming, progress, vocabulary; not deployed |
-| 5. Web player | Synchronized playback, highlighting, sentence repeat, speed control | Planned |
-| 6. Offline PWA | Service worker, offline audio and transcript caching on iPhone | Planned |
-| 7. Progress sync | Cross-device progress with conflict handling | Planned |
+| 5. Web player | Synchronized playback, highlighting, sentence repeat, speed control | Implemented (Milestone 3) |
+| 6. Offline PWA | Service worker, offline audio and transcript caching on iPhone | Implemented (Milestone 4); iPhone checks pending ([runbook](docs/runbooks/pwa-iphone.md)) |
+| 7. Progress sync | Cross-device progress with conflict handling | Implemented (Milestone 4) |
 | 8. Hardening | Observability, runbooks, backup/restore, security review | Planned |
 
 ## Cost optimization strategy
@@ -165,12 +175,12 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | Engineering instructions (`CLAUDE.md`) | Implemented |
 | Monorepo directory layout and `.gitignore` | Implemented |
 | Project documentation and ADRs | Implemented (this documentation set) |
-| Application code (web, API, shared, processor) | Processor: audio preprocessing, transcription CLI (default model Whisper Medium, [ADR 0006](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)) and benchmark harness implemented ([README](tools/audio-processor/README.md)). Local translation and guarded batch processing produce bilingual lessons ([ADR 0007](docs/architecture/adr/0007-local-translation-and-guarded-batch.md), [runbook](docs/runbooks/bilingual-batch.md)). Shared: transcript JSON Schema plus TypeScript validator and identity. API: Hono Worker ([README](apps/api/README.md)). Web: not started |
+| Application code (web, API, shared, processor) | Processor: audio preprocessing, transcription CLI (default model Whisper Medium, [ADR 0006](docs/architecture/adr/0006-whisper-model-selection-bounded-mlx-cache.md)) and benchmark harness implemented ([README](tools/audio-processor/README.md)). Local translation and guarded batch processing produce bilingual lessons ([ADR 0007](docs/architecture/adr/0007-local-translation-and-guarded-batch.md), [runbook](docs/runbooks/bilingual-batch.md)). Shared: transcript JSON Schema plus TypeScript validator and identity. API: Hono Worker ([README](apps/api/README.md)). Web: React PWA ([README](apps/web/README.md)) |
 | Infrastructure (Terraform) | Written and validated offline (`fmt`, `validate`, mocked-provider tests); no cloud resources provisioned |
-| CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, TypeScript Quality, Terraform Validation, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
+| CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, TypeScript Quality, End-to-end, Terraform Validation, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
 | Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
 | Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. TypeScript: Biome, type-check, Vitest in `workerd`, Wrangler dry-run build. Terraform: fmt, validate, tests. Deployment: manual, see runbook |
-| Tests | Python processor: 929 tests, 100% line and branch coverage. Shared: 46 tests. API: 66 tests. All run in CI ([testing strategy](docs/architecture/testing-strategy.md)). Web: none |
+| Tests | Python processor: 939 tests, 100% line and branch coverage. Shared: 49. Web: 61 (Vitest, jsdom). API: 80 plus 5 configuration checks. Local scripts: 9. End-to-end: 6 Playwright tests on desktop and mobile viewports against the local stack. All run in CI ([testing strategy](docs/architecture/testing-strategy.md)) |
 | Deployments | None |
 
 The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.

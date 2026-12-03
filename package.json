@@ -4,6 +4,7 @@
   "type": "module",
   "workspaces": [
     "packages/shared",
+    "apps/web",
     "apps/api"
   ],
   "engines": {
@@ -13,8 +14,12 @@
     "lint": "biome check .",
     "format": "biome check --write .",
     "typecheck": "npm run typecheck --workspaces",
-    "test": "npm run test --workspaces",
-    "build": "npm run build --workspaces --if-present"
+    "test": "npm run test --workspaces && npm run test:scripts",
+    "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
+    "build": "npm run build --workspaces --if-present",
+    "start": "node scripts/local/start.mjs",
+    "local:seed": "node scripts/local/seed.mjs",
+    "local:reset": "node scripts/local/reset.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
@@ -24,6 +29,7 @@
     "esbuild@0.28.1": true,
     "esbuild@0.28.2": true,
     "workerd@1.20260815.1": true,
-    "workerd@1.20261129.1": true
+    "workerd@1.20261129.1": true,
+    "fsevents@2.3.3": false
   }
 }

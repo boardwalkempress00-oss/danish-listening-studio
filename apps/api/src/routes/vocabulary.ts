@@ -17,7 +17,8 @@ export const vocabularyRoutes = new Hono<AppEnv>();
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const COLUMNS =
-  "id, danish, english, note, lesson_id, segment_id, client_updated_at, created_at, updated_at";
+  "id, danish, english, note, lesson_id, segment_id, context_da, context_en, client_updated_at, created_at, updated_at";
+const MAX_CONTEXT = 2000;
 
 function entryId(c: AppContext): string {
   const id = c.req.param("id") ?? "";
@@ -50,10 +51,21 @@ vocabularyRoutes.put("/vocabulary/:id", async (c) => {
   const { subject } = allow(c, "owner");
   const id = entryId(c);
   const body = await jsonBody(c.req.raw);
-  only(body, ["danish", "english", "note", "lesson_id", "segment_id", "client_updated_at"]);
+  only(body, [
+    "danish",
+    "english",
+    "note",
+    "lesson_id",
+    "segment_id",
+    "context_da",
+    "context_en",
+    "client_updated_at",
+  ]);
   const danish = text(body, "danish", 200);
   const english = optionalText(body, "english", 500);
   const note = optionalText(body, "note", 1000);
+  const contextDa = optionalText(body, "context_da", MAX_CONTEXT);
+  const contextEn = optionalText(body, "context_en", MAX_CONTEXT);
   const lessonId =
     body.lesson_id === null || body.lesson_id === undefined ? null : String(body.lesson_id);
   if (
@@ -67,11 +79,12 @@ vocabularyRoutes.put("/vocabulary/:id", async (c) => {
   const timestamp = now();
   const result = await c.env.DB.prepare(
     `INSERT INTO vocabulary (id, user_id, danish, english, note, lesson_id, segment_id,
-       client_updated_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       context_da, context_en, client_updated_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET
        danish = excluded.danish, english = excluded.english, note = excluded.note,
        lesson_id = excluded.lesson_id, segment_id = excluded.segment_id,
+       context_da = excluded.context_da, context_en = excluded.context_en,
        client_updated_at = excluded.client_updated_at, updated_at = excluded.updated_at
      WHERE vocabulary.user_id = excluded.user_id
        AND excluded.client_updated_at > vocabulary.client_updated_at`,
@@ -84,6 +97,8 @@ vocabularyRoutes.put("/vocabulary/:id", async (c) => {
       note,
       lessonId,
       segmentId,
+      contextDa,
+      contextEn,
       clientUpdatedAt,
       timestamp,
       timestamp,

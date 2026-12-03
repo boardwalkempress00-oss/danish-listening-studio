@@ -100,15 +100,33 @@ export interface VocabularyEntry {
   note: string | null;
   lesson_id: string | null;
   segment_id: number | null;
+  /** The Danish sentence (segment text) the word was saved from. */
+  context_da: string | null;
+  /** The machine translation of that sentence, shown with it. */
+  context_en: string | null;
   client_updated_at: number;
   created_at: string;
   updated_at: string;
 }
 
+/** `english` is the learner's own meaning or definition; the context fields are optional. */
 export type VocabularyUpdate = Pick<
   VocabularyEntry,
   "danish" | "english" | "note" | "lesson_id" | "segment_id" | "client_updated_at"
->;
+> &
+  Partial<Pick<VocabularyEntry, "context_da" | "context_en">>;
+
+/** The authenticated identity (`GET /me`). */
+export interface Me {
+  role: "owner" | "uploader";
+  /** The owner's email; null for the uploader service token. */
+  email: string | null;
+  /** First 16 hex digits of SHA-256(subject): a stable key to namespace per-user offline data. */
+  user_key: string;
+  environment: string;
+  /** True only for local development authentication (never in deployed environments). */
+  dev_auth: boolean;
+}
 
 export interface Health {
   status: "ok" | "degraded";

@@ -22,6 +22,7 @@ Dashboard labels change from time to time. If a label differs, use the nearest e
 | 8 | [Deployment token `dls-deploy`](#8-deployment-token-dls-deploy) into the credential file | Owner | Done; checked with `verify-deploy-token` and copied to GitHub `dev` |
 | 9 | Status check, `terraform.tfvars`, `plan` for DEV; review | Claude, then the owner approves | Done: plan approved and applied 2026-12-03 (9 resources); `verify dev` passes; no drift; state backed up; GitHub `dev` environment configured |
 | 10 | First DEV deployment | Owner approves, Claude runs | Done 2026-12-03: `https://dls-api-dev.<subdomain>.workers.dev`; Access enforced; live check 50/50; synthetic lessons; daily monitoring on |
+| 11 | TEST and PROD: plans, apply, deployment | Owner approves, Claude runs | Done 2026-12-04: both applied (9 resources each), deployed at 64522d6 (PROD after GitHub approval), release checks passed, monitoring on; see the [release record](production.md#release-record) |
 
 ## Credential file
 

@@ -1,73 +1,93 @@
 # Daily use: add recordings and listen
 
-How to turn a Danish recording into a lesson and listen to it on the iPhone. Everything except the upload runs on this Mac, offline.
+**App:** <https://dls-api-prod.qz-mip-90.workers.dev> (PROD; sign in with your email and a one-time PIN)
 
-## Once per Mac
+Everything except the upload runs on this Mac, offline. Run the commands from the repository folder (`~/Projects/danish-listening-studio`).
 
-Already done on the owner's Mac. Repeat only on a new machine.
+## Install the app on the iPhone (once)
 
-1. Install the processor: `cd tools/audio-processor && uv sync --locked --extra mlx --extra translate`.
-2. Download the two models: [bilingual batch runbook, section 2](runbooks/bilingual-batch.md#2-explicit-model-downloads-once).
-3. Copy the credential file, `~/.config/danish-listening-studio/cloudflare.env` (mode 600), and the environment's `terraform.tfvars`. Then run `scripts/infra/terraform.sh prod init`. Uploads read the uploader token from the Terraform state, so nothing else needs configuring.
+1. Open the app URL in **Safari**. Enter your email, then the PIN from the email.
+2. Tap **Share**, then **Add to Home Screen**, then **Add**.
+3. Open **Lytte** from the Home Screen. It may ask you to sign in once more, because it keeps its own data, separate from Safari.
 
-## Add new recordings
+The DEV test app has the same name and icon. Delete the DEV icon from the Home Screen so you always open PROD.
 
-1. Put the audio files in a folder under `data/audio/`, one folder per podcast, for example `data/audio/<podcast>/`. AAC, FLAC, M4A, MP3 and WAV work, up to 95 MiB per file. The folder is ignored by Git and never leaves the Mac.
-2. From the repository folder, run:
+## Folder structure
 
-   ```sh
-   scripts/add-lessons.sh --podcast "<podcast name>" data/audio/<podcast>
-   ```
+```text
+data/                         (Git-ignored; never leaves the Mac except as lessons)
+├── audio/
+│   ├── <podcast name>/       one folder per podcast or series
+│   │   ├── Episode 12 - Hygge.mp3
+│   │   └── …
+│   └── <another podcast>/
+└── transcripts/              created by the processor: transcripts, translations, reports
+```
 
-   The lesson title is the file name, so name files the way you want them listed (for example `Episode 12 - Hygge.mp3`).
+The lesson title is the file name without its extension, so name files the way you want them listed. AAC, FLAC, M4A, MP3 and WAV work, up to 95 MiB per file.
 
-   The command does two things:
+## Add recordings
 
-   1. **Processing:** Danish transcription (Whisper) and English translation (OPUS-MT) on this Mac, at roughly a third of the recording's length, plus about 15 seconds of model loading (a 30-minute episode takes about 10 minutes).
-   2. **Upload:** sends the audio and the bilingual transcript to PROD.
+**One file:**
 
-3. Run the same command again whenever you add files. Recordings already processed or uploaded are skipped, and an interrupted run continues where it stopped.
+```sh
+scripts/add-lessons.sh --podcast "Hverdagsdansk" "data/audio/Hverdagsdansk/Episode 12 - Hygge.mp3"
+```
 
-**Options:**
+**A whole folder** (subfolders are included):
 
-- `--env test` uploads to TEST instead.
-- `--podcast` sets the name shown in the library; without it, lessons appear without a podcast.
-- Each run writes a report to `data/transcripts/reports/`.
+```sh
+scripts/add-lessons.sh --podcast "Hverdagsdansk" data/audio/Hverdagsdansk
+```
 
-## Listen on the iPhone
+Each run first transcribes (Whisper) and translates (OPUS-MT) the recordings on this Mac. That takes roughly a third of the recording's length, so a 30-minute episode takes about 10 minutes. It then uploads them to PROD.
 
-1. Open **Lytte** from the Home Screen. The library loads new lessons when it opens; if one is missing, close and reopen the app.
-2. Tap a lesson to play it.
-   - The current word and sentence are highlighted, and tapping a word jumps to it.
-   - Change the speed with the speed control; the setting is remembered.
-   - **Repeat sentence** loops the current sentence.
-3. Tap **Download** to listen without a connection, for example on the metro or in Airplane Mode. Listening position and saved words sync automatically when the phone is back online.
-4. Translations are by OPUS-MT. Proper nouns and specialist terms can come out too literally.
+Files already processed or uploaded are skipped, so after adding new files just run the same folder command again. An interrupted run continues where it stopped. Without `--podcast`, lessons have no podcast name. `--env test` sends them to TEST instead.
 
-## Delete a lesson
+## Listen
 
-1. Open the lesson.
-2. Tap **Delete** in the toolbar, then **Delete lesson** to confirm.
+- Open **Lytte**. New lessons appear when the library opens; if one is missing, close and reopen the app.
+- Tap a lesson to play it:
+  - the current word and sentence are highlighted, and tapping a word jumps to it;
+  - the speed control changes the speed, and the setting is remembered;
+  - **Repeat sentence** loops the current sentence;
+  - the bookmark icon saves a word to **Vocabulary**.
+- **Download** keeps a lesson on the phone for listening without a connection. Position and saved words sync when the phone is back online.
+- If the app shows **Sign in required**, sign in again with your email and PIN (sessions last 24 hours). Downloads and offline changes are kept.
 
-This permanently removes the audio, transcript and listening progress from the server and frees the storage. It also removes the download on this device, and on your other devices the next time they open the library online. Saved words stay in your vocabulary. Deleting needs a connection.
+## Manage and delete lessons
 
-To get a deleted lesson back, run `scripts/add-lessons.sh` on the same file again. The local transcript is reused, so only the upload repeats.
+- The library lists all lessons, newest first, with search and podcast filters. **Offline** lists downloads and their size; the trash icon next to a download frees space on the phone only.
+- **To delete a lesson everywhere:**
+  1. Open it.
+  2. Tap **Delete** in the toolbar.
+  3. Tap **Delete lesson** to confirm.
 
-If the app shows **Sign in required**, sign in again with your email and the one-time PIN; the Access session lasts 24 hours. Your downloads and offline changes are kept.
+  This removes the audio, transcript and listening progress from the server and frees the storage. It also removes the download from this phone, and from your other devices the next time they open the library online. Saved words are kept. Deleting needs a connection.
+- **To restore a deleted lesson,** run `scripts/add-lessons.sh` on the same file again. Only the upload repeats.
 
 ## When something goes wrong
 
 | Message | What to do |
 | --- | --- |
-| `not found: …` | Check the file or folder path |
-| Batch `stopped` because of memory pressure | Close large apps and run the same command again |
-| `payload_too_large` | The file is over 95 MiB: convert it to MP3 or AAC (for example 64–128 kbit/s) and rerun |
-| `quota_exceeded` | PROD's 2 GiB storage is full (about 70 hours of 64 kbit/s audio, fewer at higher bitrates). Delete finished lessons in the app, then rerun |
-| `redirected to a login page`, 401 or 403 | The uploader service token expired (one year after creation) or was replaced: [production runbook, section 9](runbooks/production.md#9-routine-maintenance) |
-| Anything else | Rerun the command. If it fails again, the report in `data/transcripts/reports/` names the file and the step |
+| `not found: …` | Check the path; quote paths with spaces |
+| Batch `stopped` (memory pressure) | Close large apps and run the same command again |
+| `payload_too_large` | The file is over 95 MiB: convert it to MP3 or AAC at 64–128 kbit/s, then rerun |
+| `quota_exceeded` | PROD's 2 GiB is full (about 70 hours at 64 kbit/s, 35 hours at 128 kbit/s). Delete finished lessons, then rerun |
+| `redirected to a login page`, 401 or 403 | The uploader token expired or was replaced: see [renewals](#renewals) |
+| Anything else | Rerun. If it fails again, the newest report in `data/transcripts/reports/` names the file and the step |
 
-## Good to know
+## Maintenance
 
-- **Monitoring.** The daily Monitor checks PROD and emails you through GitHub when the app is unhealthy or storage passes 80%.
-- **Costs.** Monthly, run `scripts/infra/terraform.sh usage` to see the whole account's usage against the free tier.
-- **Your files stay the source of truth.** Keep the original audio and `data/transcripts/`: they can rebuild every lesson. Back them up like other personal files.
+- **Monitoring.** A daily GitHub check (06:17 UTC) emails you if PROD is unhealthy or its storage passes 80%. GitHub pauses scheduled checks after 60 days without repository activity; re-enable **Actions → Monitor** if that happens.
+- **Costs.** Once a month, run `scripts/infra/terraform.sh usage` and glance at **Cloudflare → Billing**. Every line should be $0.
+- **Backups.** Keep `data/audio/` and `data/transcripts/` backed up: they can rebuild every lesson.
+
+### Renewals
+
+| Credential | Expires | Renew |
+| --- | --- | --- |
+| Service tokens: PROD and TEST uploader and monitor | 2027-12-04 | [Production runbook, section 9](runbooks/production.md#9-routine-maintenance), a month before |
+| Service tokens: DEV uploader and monitor | 2027-12-03 | Same |
+| `dls-deploy` API token | When it was created to expire | Create a new one, update `cloudflare.env`, run `scripts/infra/terraform.sh push-deploy-token prod` (and `test`, `dev`) |
+| `dls-terraform` API token, R2 state keys | Same | Update `cloudflare.env` |

@@ -127,6 +127,12 @@ scripts/add-lessons.sh --podcast "<podcast name>" <audio files or folders>
 
 It processes the files locally (Whisper and OPUS-MT, offline), then runs `scripts/infra/terraform.sh upload prod …`, which takes the uploader token from the state. Upload details and errors: [Cloudflare deployment, step 6](cloudflare-deployment.md#6-upload-processed-lessons).
 
+### Release record
+
+| Date | Commit | Environments | Result |
+| --- | --- | --- | --- |
+| 2026-12-04 | 64522d6 | dev → test → prod | Migrations 0001–0003 and smoke test passed in each environment. `release-check`: dev 50/50, test 50/50, prod 49/49 (no lessons yet). Each environment refuses the other environments' service tokens. No Terraform drift. Monitor ok for all three |
+
 ## 7. Monitoring
 
 - **Daily check** (**Actions → Monitor**, 06:17 UTC):

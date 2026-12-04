@@ -47,9 +47,9 @@ class TimestampPolicy(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     boundary_tolerance_seconds: Tolerance = Field(
-        default=0.25,
+        default=1.0,
         description="Max distance a word may lie outside its segment for the segment "
-        "boundary to be expanded to include it",
+        "boundary to be expanded to include it (real podcasts reach 0.62 s)",
     )
     duration_tolerance_seconds: Tolerance = Field(
         default=0.5,

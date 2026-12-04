@@ -343,12 +343,12 @@ def test_minor_end_discrepancy_is_normalized() -> None:
     ("data", "kind", "reason"),
     [
         (
-            transcription(segment(1.0, 2.0, [("a", 0.6, 1.5)])),
+            transcription(segment(2.0, 3.0, [("a", 0.8, 2.5)])),
             "expand_segment_start",
             "exceeds_boundary_tolerance",
         ),
         (
-            transcription(segment(0.0, 1.0, [("a", 0.0, 1.4)])),
+            transcription(segment(0.0, 1.0, [("a", 0.0, 2.2)])),
             "expand_segment_end",
             "exceeds_boundary_tolerance",
         ),
@@ -385,6 +385,44 @@ def test_expansion_is_declined_and_error_reported(
     assert analysis.normalized is None
     with pytest.raises(TimestampValidationError, match="outside its segment"):
         analysis.require_normalized()
+
+
+@pytest.mark.parametrize(
+    ("data", "index", "expected"),
+    [
+        # Real podcast values: a sentence-final word ending 0.62 s after its segment ...
+        (
+            transcription(
+                segment(204.0, 208.0, [("Det", 204.0, 204.3), ("dyrt.", 207.92, 208.62)]),
+                segment(208.8, 212.0, [("Men", 208.8, 209.1)]),
+            ),
+            0,
+            (204.0, 208.62),
+        ),
+        # ... and a sentence-initial word starting 0.25 s before its segment.
+        (
+            transcription(
+                segment(410.0, 421.3, [("slut.", 420.9, 421.3)]),
+                segment(421.72, 432.58, [("Og", 421.47, 422.02), ("så.", 432.2, 432.58)]),
+            ),
+            1,
+            (421.47, 432.58),
+        ),
+    ],
+    ids=["end-0.62s", "start-0.25s"],
+)
+def test_observed_podcast_discrepancies_are_normalized(
+    data: BackendTranscription, index: int, expected: tuple[float, float]
+) -> None:
+    analysis = normalize_timestamps(data, 600.0)
+
+    assert [(a.applied, a.reason) for a in analysis.actions] == [
+        (True, "within_boundary_tolerance")
+    ]
+    normalized = analysis.require_normalized()
+    assert (normalized.segments[index].start, normalized.segments[index].end) == expected
+    assert normalized.words == data.words
+    assert analysis.status is TimestampStatus.VALID
 
 
 def test_boundary_tolerance_is_configurable() -> None:
@@ -460,7 +498,7 @@ def test_diagnostics_are_structured_and_serializable() -> None:
     document = json.loads(analysis.model_dump_json())
 
     assert document["policy"] == {
-        "boundary_tolerance_seconds": 0.25,
+        "boundary_tolerance_seconds": 1.0,
         "duration_tolerance_seconds": 0.5,
         "overlap_tolerance_seconds": 0.05,
     }

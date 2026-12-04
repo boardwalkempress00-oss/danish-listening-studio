@@ -231,11 +231,11 @@ Guarantees:
 
 | `TimestampPolicy` field | Default | Justification |
 | --- | --- | --- |
-| `boundary_tolerance_seconds` | 0.25 s | Covers small alignment differences between Whisper's segment and word timing (the real case was 0.16 s) while staying below the length of a short word |
+| `boundary_tolerance_seconds` | 1.0 s | Covers the alignment differences between Whisper's segment and word timing on real podcasts: up to 0.62 s across 25 episodes (3.9 h), where 0.25 s rejected 9 of them. The expansion only ever includes the segment's own words and is still declined if it would overlap a neighbouring segment or pass the end of the audio. Transcripts that passed at 0.25 s are unchanged, so the profile fingerprint is unchanged |
 | `duration_tolerance_seconds` | 0.5 s | Whisper aligns to padded 30 s windows; a small overshoot does not affect playback |
 | `overlap_tolerance_seconds` | 0.05 s | 2.5 × Whisper's 0.02 s timestamp resolution: about one frame of a highlight animation, imperceptible to a learner |
 
-All tolerances must be finite and non-negative, and are configurable per call (`transcribe_audio(..., timestamp_policy=...)`). The defaults are initial values based on one real sample and should be reviewed after Step 3.9.
+All tolerances must be finite and non-negative, and are configurable per call (`transcribe_audio(..., timestamp_policy=...)`). The boundary tolerance was raised from 0.25 s to 1.0 s after the first real podcast batch; the other defaults are still based on the initial samples.
 
 ### Raw versus normalized results
 

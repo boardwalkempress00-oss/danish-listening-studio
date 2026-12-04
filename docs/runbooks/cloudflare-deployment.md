@@ -18,11 +18,10 @@ Do not edit the `REPLACE` placeholders in `apps/api/wrangler.jsonc`. The Deploy 
 Lessons must first be completed by `audio-processor batch` ([bilingual batch runbook](bilingual-batch.md)). Then:
 
 ```sh
-export DLS_API_URL=https://<app_hostname>
-export DLS_ACCESS_CLIENT_ID=$(scripts/infra/terraform.sh <env> output -raw uploader_service_token_client_id)
-export DLS_ACCESS_CLIENT_SECRET=$(scripts/infra/terraform.sh <env> output -raw uploader_service_token_client_secret)   # not echoed
-audio-processor upload <audio files or folders> -o <batch output dir> --podcast "<name>"
+scripts/infra/terraform.sh upload <env> <audio files or folders> -o <batch output dir> --podcast "<name>"
 ```
+
+The wrapper reads the environment's hostname and uploader token from the Terraform state, passes the token to `audio-processor upload` in its environment only, and never prints it. `scripts/add-lessons.sh` runs the batch and this upload in one go ([daily-use guide](../daily-use.md)).
 
 Use the same `--model` and `--translation-model-path` as the batch run: only lessons completed for that processing profile are uploaded. The command is safe to rerun; it resumes interrupted uploads without re-sending finished audio and writes a report to `<output>/reports/upload-*.json`. Exit code 1 means at least one file failed; the report says which step.
 
@@ -36,4 +35,4 @@ Use the same `--model` and `--translation-model-path` as the batch run: only les
 
 ## 7. Rollback
 
-See [production runbook, section 7](production.md#7-rollback-and-recovery). A rollback never deletes lesson data in R2 or D1.
+See [production runbook, section 8](production.md#8-rollback-and-recovery). A rollback never deletes lesson data in R2 or D1.

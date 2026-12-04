@@ -148,6 +148,62 @@ if [[ "${environment}" == "verify" ]]; then
   shift
   exec node "${ROOT}/scripts/infra/verify-environment.mjs" "$@"
 fi
+# One Terraform output of an environment, for the commands below (never printed by them).
+output() { terraform -chdir="${ROOT}/infrastructure/terraform/environments/$1" output -raw "$2"; }
+if [[ "${environment}" == "upload" ]]; then
+  # Uploads processed lessons with the environment's uploader token (audio-processor upload):
+  #   terraform.sh upload <dev|test|prod> <audio files or folders> -o data/transcripts [--podcast …]
+  # The token goes from the state into this command's environment only.
+  target="${2:-}"
+  [[ "${target}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh upload <dev|test|prod> <upload arguments...>"
+  shift 2
+  host="$(output "${target}" app_hostname)" || fail "no Terraform outputs for ${target}; apply it first"
+  DLS_ACCESS_CLIENT_ID="$(output "${target}" uploader_service_token_client_id)"
+  DLS_ACCESS_CLIENT_SECRET="$(output "${target}" uploader_service_token_client_secret)"
+  export DLS_ACCESS_CLIENT_ID DLS_ACCESS_CLIENT_SECRET
+  exec uv run --locked --project "${ROOT}/tools/audio-processor" audio-processor upload \
+    --api-url "https://${host}" "$@"
+fi
+if [[ "${environment}" == "release-check" ]]; then
+  # Everything after a deployment, in one command: verify the resources and Access, seed the
+  # synthetic lessons (dev and test only), run the live security and PWA check with both service
+  # tokens, then enable daily monitoring. Token secrets come from the state into the environment
+  # of the checks only: never printed, never in a process argument list.
+  target="${2:-}"
+  [[ "${target}" =~ ^(dev|test|prod)$ ]] || fail "usage: terraform.sh release-check <dev|test|prod>"
+  host="$(output "${target}" app_hostname)" || fail "no Terraform outputs for ${target}; apply it first"
+  url="https://${host}"
+  echo "== 1/4 resources and Access (${target})"
+  node "${ROOT}/scripts/infra/verify-environment.mjs" "${target}" || fail "verification failed"
+  DLS_UPLOADER_CLIENT_ID="$(output "${target}" uploader_service_token_client_id)"
+  DLS_UPLOADER_CLIENT_SECRET="$(output "${target}" uploader_service_token_client_secret)"
+  DLS_MONITOR_CLIENT_ID="$(output "${target}" monitor_service_token_client_id)"
+  DLS_MONITOR_CLIENT_SECRET="$(output "${target}" monitor_service_token_client_secret)"
+  export DLS_UPLOADER_CLIENT_ID DLS_UPLOADER_CLIENT_SECRET DLS_MONITOR_CLIENT_ID DLS_MONITOR_CLIENT_SECRET
+  lesson=""
+  if [[ "${target}" != "prod" ]]; then
+    echo "== 2/4 synthetic lessons"
+    DLS_ACCESS_CLIENT_ID="${DLS_UPLOADER_CLIENT_ID}" DLS_ACCESS_CLIENT_SECRET="${DLS_UPLOADER_CLIENT_SECRET}" \
+      node "${ROOT}/scripts/deploy/seed-synthetic.mjs" --url "${url}" || fail "seeding failed"
+    # The first synthetic lesson ("Morgenmad"); its ID derives from its generated content.
+    lesson="e5faa9f0ffb2884a3e17b4bd54207a78"
+  else
+    echo "== 2/4 synthetic lessons: skipped (prod holds real lessons only)"
+  fi
+  echo "== 3/4 live security and PWA check"
+  node "${ROOT}/scripts/deploy/live-check.mjs" --url "${url}" ${lesson:+--lesson "${lesson}"} ||
+    fail "the live check failed; monitoring not enabled"
+  unset DLS_UPLOADER_CLIENT_ID DLS_UPLOADER_CLIENT_SECRET DLS_MONITOR_CLIENT_ID DLS_MONITOR_CLIENT_SECRET
+  echo "== 4/4 daily monitoring"
+  node "${ROOT}/scripts/deploy/configure-github.mjs" "${target}" --enable-monitor
+  echo "Release check of ${target} passed: ${url}"
+  exit 0
+fi
+if [[ "${environment}" == "usage" ]]; then
+  # Read-only account-wide usage against the free tier (scripts/infra/account-usage.mjs).
+  shift
+  exec node "${ROOT}/scripts/infra/account-usage.mjs" "$@"
+fi
 if [[ "${environment}" == "verify-r2" ]]; then
   # Read-only R2 check of the state credentials (scripts/infra/r2-check.mjs).
   shift

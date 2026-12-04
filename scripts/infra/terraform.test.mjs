@@ -36,6 +36,8 @@ function setup(contents, { fileMode = 0o600, dirMode = 0o700 } = {}) {
   echo "endpoint=\${AWS_ENDPOINT_URL_S3:-}"
 } > "${root}/calls"
 if [[ "$*" == *"state pull"* ]]; then echo '{"version":4,"resources":[]}'; fi
+if [[ "$*" == *"output -raw app_hostname"* ]]; then printf 'dls-api-dev.example.workers.dev'; fi
+if [[ "$*" == *"output -raw uploader_service_token_client_secret"* ]]; then printf 'upload-${SECRET}'; fi
 `,
   );
   chmodSync(fake, 0o755);
@@ -66,6 +68,19 @@ exit 0
 `,
   );
   chmodSync(node, 0o755);
+  // Fake uv for the upload command: records its arguments and whether the uploader secret
+  // arrived in the environment.
+  const uv = join(bin, "uv");
+  writeFileSync(
+    uv,
+    `#!/usr/bin/env bash
+{
+  echo "uv $*"
+  [[ "\${DLS_ACCESS_CLIENT_SECRET:-}" == "upload-${SECRET}" ]] && echo "upload-env=intact"
+} > "${root}/uv-calls"
+`,
+  );
+  chmodSync(uv, 0o755);
   return { root, file, bin };
 }
 
@@ -178,4 +193,26 @@ test("backs up the state next to the credential file with private permissions", 
   assert.equal(statSync(dirname(path)).mode & 0o777, 0o700);
   assert.match(readFileSync(path, "utf8"), /"version":4/);
   assert.match(run(ctx, ["backup-state", "qa"]).stderr, /usage/);
+});
+
+test("runs the usage report and refuses a release check of an unknown environment", () => {
+  const ctx = setup(complete());
+  assert.equal(run(ctx, ["usage"]).status, 0);
+  assert.match(readFileSync(join(ctx.root, "node-calls"), "utf8"), /account-usage\.mjs/);
+  assert.match(run(ctx, ["release-check", "staging"]).stderr, /usage: terraform\.sh release-check/);
+});
+
+test("uploads with the uploader token in the environment, never in the arguments", () => {
+  const ctx = setup(complete());
+  const result = run(ctx, ["upload", "dev", "lesson.m4a", "-o", "out", "--podcast", "P"]);
+  assert.equal(result.status, 0, result.stderr);
+  const calls = readFileSync(join(ctx.root, "uv-calls"), "utf8");
+  assert.match(
+    calls,
+    /audio-processor upload --api-url https:\/\/dls-api-dev\.example\.workers\.dev lesson\.m4a -o out --podcast P/,
+  );
+  assert.match(calls, /upload-env=intact/);
+  assert.equal(calls.split("\n")[0].includes(SECRET), false);
+  assert.equal(`${result.stdout}${result.stderr}`.includes(SECRET), false);
+  assert.match(run(ctx, ["upload", "staging"]).stderr, /usage: terraform\.sh upload/);
 });

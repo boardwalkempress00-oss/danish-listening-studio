@@ -56,6 +56,14 @@ The installed app keeps its own website data, separate from Safari. It may ask y
 | 15 | Sign out and remove data | **Offline → Sign out and remove local data**: confirm; Access shows it signed out; reopening the app needs sign-in and shows no downloads |
 | 16 | Storage | **Offline** page shows storage use; **Ask to keep downloads** reports Safari's answer |
 
+## Recorded results
+
+| Date | Environment | Device | Result |
+| --- | --- | --- | --- |
+| 2026-12-04 | dev (commit 73c7ab3) | iPhone, iOS 27.2.1, Safari and Home Screen app | **Passed.** The owner ran the 10-step condensed checklist (sign-in, Home Screen install and standalone launch, playback with highlighting, speed, sentence repeat, background and lock screen, download, Airplane Mode playback, offline changes and sync, sign out and remove data): 10 of 10 passed, no defects. Steps 13, 14 and 16 were not part of the run; the automated tests cover their logic |
+
+Repeat the condensed run on prod after its first deployment, with a real lesson.
+
 ## Known iOS limitations
 
 - Safari may delete website data for sites not used for several weeks, and under storage pressure. Downloads are then shown as not downloaded and can be fetched again.

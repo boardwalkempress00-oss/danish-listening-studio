@@ -166,11 +166,33 @@ export async function accountUsage({ env, now = new Date(), fetch = globalThis.f
   return summarise(result);
 }
 
+/**
+ * Enabled notification policies that watch usage or billing (Notifications API), by alert type.
+ * Returns null when the token may not read notifications.
+ */
+export async function billingAlerts({ env, fetch = globalThis.fetch }) {
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/alerting/v3/policies`,
+    { headers: { Authorization: `Bearer ${env.CLOUDFLARE_API_TOKEN}` } },
+  );
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok || body.success === false) return null;
+  return (body.result ?? [])
+    .filter((policy) => policy.enabled && /billing|usage/i.test(policy.alert_type ?? ""))
+    .map((policy) => policy.alert_type);
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   try {
     const usage = await accountUsage({ env: process.env });
     console.log(`Usage since the 1st of this month (UTC), whole Cloudflare account:`);
     for (const text of report(usage)) console.log(text);
+    const alerts = await billingAlerts({ env: process.env });
+    console.log(
+      alerts === null
+        ? "INFO  billing notifications: not readable with this token (check Notifications in the dashboard)"
+        : `${alerts.length > 0 ? "OK  " : "WARN"}  billing/usage notifications enabled: ${alerts.length}${alerts.length > 0 ? ` (${[...new Set(alerts)].join(", ")})` : ""}`,
+    );
   } catch (error) {
     console.error(`Usage report failed: ${error.message}`);
     process.exit(1);

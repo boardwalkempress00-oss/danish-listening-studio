@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { accountUsage, report, summarise } from "./account-usage.mjs";
+import { accountUsage, billingAlerts, report, summarise } from "./account-usage.mjs";
 
 const ACCOUNT = "0123456789abcdef0123456789abcdef";
 const storage = (bucketName, date, payloadSize) => ({
@@ -55,4 +55,17 @@ test("queries the current month with the token in a header only", async () => {
   assert.equal(sent.url.includes("token-value"), false);
   assert.equal(sent.init.headers.Authorization, "Bearer token-value");
   await assert.rejects(accountUsage({ env: {}, now, fetch }), /terraform\.sh/);
+});
+
+test("lists enabled billing and usage notifications, or null when not readable", async () => {
+  const env = { CLOUDFLARE_API_TOKEN: "t", CLOUDFLARE_ACCOUNT_ID: ACCOUNT };
+  const policies = [
+    { enabled: true, alert_type: "billing_usage_alert" },
+    { enabled: false, alert_type: "billing_usage_alert" },
+    { enabled: true, alert_type: "workers_alert" },
+  ];
+  const ok = async () => Response.json({ success: true, result: policies });
+  assert.deepEqual(await billingAlerts({ env, fetch: ok }), ["billing_usage_alert"]);
+  const denied = async () => Response.json({ success: false }, { status: 403 });
+  assert.equal(await billingAlerts({ env, fetch: denied }), null);
 });

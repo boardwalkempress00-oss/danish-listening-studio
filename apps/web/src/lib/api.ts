@@ -7,6 +7,7 @@
 import {
   API_PREFIX,
   CLIENT_HEADER,
+  CONFIRM_DELETE_HEADER,
   type ErrorResponse,
   type Lesson,
   type Me,
@@ -110,6 +111,13 @@ export const api = {
     }
   },
   lesson: (id: string) => json<Lesson>(`/lessons/${id}`),
+  /** Deletes a lesson with its audio, transcript and progress (owner only; confirmed by ID). */
+  deleteLesson: async (id: string) => {
+    await request(`/lessons/${id}`, {
+      method: "DELETE",
+      headers: { [CONFIRM_DELETE_HEADER]: id },
+    });
+  },
   transcriptResponse: (id: string, signal?: AbortSignal) =>
     request(`/lessons/${id}/transcript`, signal === undefined ? {} : { signal }),
   audioUrl: (id: string) => `${API_PREFIX}/lessons/${id}/audio`,

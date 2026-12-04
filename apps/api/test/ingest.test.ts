@@ -207,4 +207,33 @@ describe("lesson ingestion", () => {
     expect(response.status).toBe(507);
     expect(await errorCode(response)).toBe("quota_exceeded");
   });
+
+  it("frees a deleted lesson's storage for new lessons", async () => {
+    const first = await fixture();
+    await ingest(first);
+    const usage = async () =>
+      (await (await call("/api/v1/usage", { as: "monitor" })).json()) as { stored_bytes: number };
+    const full = (await usage()).stored_bytes;
+    const env = { MAX_STORAGE_BYTES: String(full) };
+    const second = await fixture();
+    const refused = await call(`/api/v1/lessons/${second.id}`, {
+      as: "uploader",
+      json: second.registration,
+      env,
+    });
+    expect(await errorCode(refused)).toBe("quota_exceeded");
+
+    const deleted = await call(`/api/v1/lessons/${first.id}`, {
+      method: "DELETE",
+      headers: { "X-Confirm-Delete": first.id },
+    });
+    expect(deleted.status).toBe(204);
+    expect((await usage()).stored_bytes).toBe(full - first.audio.length - first.transcript.length);
+    const accepted = await call(`/api/v1/lessons/${second.id}`, {
+      as: "uploader",
+      json: second.registration,
+      env,
+    });
+    expect(accepted.status).toBe(201);
+  });
 });

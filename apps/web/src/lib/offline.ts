@@ -8,7 +8,7 @@
  * seeking in every browser without relying on the service worker.
  */
 import { type Lesson, type Transcript, validateTranscript } from "@dls/shared";
-import { type Api, api as defaultApi } from "./api.ts";
+import { type Api, ApiError, api as defaultApi } from "./api.ts";
 import { type Download, type LocalDb, mediaCacheName } from "./db.ts";
 
 export interface DownloadProgress {
@@ -146,6 +146,41 @@ export class OfflineLibrary {
     await this.db.delete("downloads", lessonId);
     await (await this.cache()).delete(audioKey(lessonId));
     await this.db.delete("transcripts", lessonId);
+  }
+
+  /**
+   * Deletes a lesson on the server (owner only), then everything this device holds for it:
+   * download, transcript, cached metadata and progress. A lesson that is already gone counts as
+   * deleted, so a repeated or interrupted deletion completes. Needs a connection.
+   */
+  async deleteLesson(lessonId: string): Promise<void> {
+    try {
+      await this.client.deleteLesson(lessonId);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) {
+        throw error;
+      }
+    }
+    await this.forget(lessonId);
+  }
+
+  /** Removes every local trace of a lesson that no longer exists on the server. */
+  async forget(lessonId: string): Promise<void> {
+    await this.remove(lessonId);
+    await this.db.delete("lessons", lessonId);
+    await this.db.delete("progress", lessonId);
+  }
+
+  /**
+   * True when the server confirms the lesson is gone (404, or a deletion in progress). Any other
+   * failure, for example being offline, keeps the lesson.
+   */
+  async deletedOnServer(lessonId: string): Promise<boolean> {
+    try {
+      return (await this.client.lesson(lessonId)).status === "deleting";
+    } catch (error) {
+      return error instanceof ApiError && error.status === 404;
+    }
   }
 
   async removeAll(): Promise<void> {

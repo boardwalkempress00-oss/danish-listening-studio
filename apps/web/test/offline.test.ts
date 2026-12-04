@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Api } from "../src/lib/api.ts";
+import { type Api, ApiError, NetworkError } from "../src/lib/api.ts";
 import {
   claimDevice,
   databaseName,
@@ -9,6 +9,7 @@ import {
   mediaCacheName,
   removeLocalData,
 } from "../src/lib/db.ts";
+import { cacheLessons } from "../src/lib/library.ts";
 import { DownloadError, OfflineLibrary } from "../src/lib/offline.ts";
 import { LESSON_ID, lesson, transcript } from "./fixtures.ts";
 import type { MemoryCacheStorage } from "./setup.ts";
@@ -82,6 +83,104 @@ describe("OfflineLibrary", () => {
     await offline.download(theLesson());
     await offline.removeAll();
     expect(await offline.downloads()).toEqual([]);
+  });
+});
+
+describe("lesson deletion", () => {
+  const notFound = () => new ApiError(404, "not_found", "Lesson not found.");
+  async function downloaded(extra: Partial<Api>) {
+    const deleted: string[] = [];
+    const api = {
+      ...fakeApi(),
+      deleteLesson: async (id: string) => {
+        deleted.push(id);
+      },
+      ...extra,
+    } as Api;
+    const offline = new OfflineLibrary(db, api);
+    await offline.download(theLesson());
+    await db.put("progress", {
+      lesson_id: LESSON_ID,
+      position_ms: 5_000,
+      completed: false,
+      client_updated_at: 1,
+      dirty: true,
+    });
+    return { offline, deleted };
+  }
+  const traces = async () => ({
+    download: await db.get("downloads", LESSON_ID),
+    lesson: await db.get("lessons", LESSON_ID),
+    progress: await db.get("progress", LESSON_ID),
+    transcript: await db.get("transcripts", LESSON_ID),
+    audio: await (await caches.open(mediaCacheName(db.userKey))).match(
+      `/offline/${LESSON_ID}/audio`,
+    ),
+  });
+  const gone = {
+    download: undefined,
+    lesson: undefined,
+    progress: undefined,
+    transcript: undefined,
+    audio: undefined,
+  };
+
+  it("deletes on the server, then every local trace of the lesson", async () => {
+    const { offline, deleted } = await downloaded({});
+    await offline.deleteLesson(LESSON_ID);
+    expect(deleted).toEqual([LESSON_ID]);
+    expect(await traces()).toEqual(gone);
+  });
+
+  it("completes when the server already deleted the lesson", async () => {
+    const { offline } = await downloaded({
+      deleteLesson: async () => {
+        throw notFound();
+      },
+    });
+    await offline.deleteLesson(LESSON_ID);
+    expect(await traces()).toEqual(gone);
+  });
+
+  it("keeps everything when the server cannot be reached", async () => {
+    const { offline } = await downloaded({
+      deleteLesson: async () => {
+        throw new NetworkError();
+      },
+    });
+    await expect(offline.deleteLesson(LESSON_ID)).rejects.toBeInstanceOf(NetworkError);
+    expect((await traces()).download).toBeDefined();
+    expect((await traces()).progress).toBeDefined();
+  });
+
+  it("drops a download deleted on another device, but keeps it when the server is unsure", async () => {
+    const offline = (
+      await downloaded({
+        lesson: async () => {
+          throw new NetworkError();
+        },
+      })
+    ).offline;
+    await cacheLessons(db, offline, []);
+    expect((await traces()).download).toBeDefined();
+    expect((await db.get("lessons", LESSON_ID))?.title).toBe("Morgenmad");
+
+    const deleting = new OfflineLibrary(db, {
+      ...fakeApi(),
+      lesson: async () => ({ ...theLesson(), status: "deleting" }),
+    } as Api);
+    await cacheLessons(db, deleting, []);
+    expect(await traces()).toEqual(gone);
+  });
+
+  it("drops a download the server reports as not found", async () => {
+    const { offline } = await downloaded({
+      lesson: async () => {
+        throw notFound();
+      },
+    });
+    await cacheLessons(db, offline, []);
+    expect(await traces()).toEqual(gone);
   });
 });
 

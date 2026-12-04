@@ -326,6 +326,51 @@ describe("lesson player", () => {
   });
 });
 
+describe("lesson deletion", () => {
+  it("deletes a lesson only after explicit confirmation, then returns to the library", async () => {
+    const deleted: string[] = [];
+    await openLesson(
+      fakeApi({
+        deleteLesson: async (id: string) => {
+          deleted.push(id);
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog.textContent).toMatch(/Morgenmad.*permanently/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(deleted).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: /Delete lesson/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#/"));
+    expect(deleted).toEqual([LESSON_ID]);
+  });
+
+  it("explains a failed deletion and keeps the lesson", async () => {
+    await openLesson(
+      fakeApi({
+        deleteLesson: async () => {
+          throw new NetworkError();
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    fireEvent.click(screen.getByRole("button", { name: /Delete lesson/ }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/needs a connection/);
+    expect(window.location.hash).toBe(`#/lesson/${LESSON_ID}`);
+  });
+
+  it("offers deletion to the owner only", async () => {
+    const api = fakeApi();
+    const me = await api.me();
+    await openLesson({ ...api, me: async () => ({ ...me, role: "uploader" as const }) });
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+  });
+});
+
 describe("vocabulary", () => {
   it("edits and deletes saved words", async () => {
     const api = fakeApi({

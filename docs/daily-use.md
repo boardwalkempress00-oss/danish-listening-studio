@@ -44,6 +44,15 @@ Already done on the owner's Mac. Repeat only on a new machine.
 3. Tap **Download** to listen without a connection, for example on the metro or in Airplane Mode. Listening position and saved words sync automatically when the phone is back online.
 4. Translations are by OPUS-MT. Proper nouns and specialist terms can come out too literally.
 
+## Delete a lesson
+
+1. Open the lesson.
+2. Tap **Delete** in the toolbar, then **Delete lesson** to confirm.
+
+This permanently removes the audio, transcript and listening progress from the server and frees the storage. It also removes the download on this device, and on your other devices the next time they open the library online. Saved words stay in your vocabulary. Deleting needs a connection.
+
+To get a deleted lesson back, run `scripts/add-lessons.sh` on the same file again. The local transcript is reused, so only the upload repeats.
+
 If the app shows **Sign in required**, sign in again with your email and the one-time PIN; the Access session lasts 24 hours. Your downloads and offline changes are kept.
 
 ## When something goes wrong
@@ -53,7 +62,7 @@ If the app shows **Sign in required**, sign in again with your email and the one
 | `not found: …` | Check the file or folder path |
 | Batch `stopped` because of memory pressure | Close large apps and run the same command again |
 | `payload_too_large` | The file is over 95 MiB: convert it to MP3 or AAC (for example 64–128 kbit/s) and rerun |
-| `quota_exceeded` | PROD's 2 GiB storage is full (about 70 hours of 64 kbit/s audio, fewer at higher bitrates). Ask for lessons to be removed or the quota re-planned |
+| `quota_exceeded` | PROD's 2 GiB storage is full (about 70 hours of 64 kbit/s audio, fewer at higher bitrates). Delete finished lessons in the app, then rerun |
 | `redirected to a login page`, 401 or 403 | The uploader service token expired (one year after creation) or was replaced: [production runbook, section 9](runbooks/production.md#9-routine-maintenance) |
 | Anything else | Rerun the command. If it fails again, the report in `data/transcripts/reports/` names the file and the step |
 
@@ -61,5 +70,4 @@ If the app shows **Sign in required**, sign in again with your email and the one
 
 - **Monitoring.** The daily Monitor checks PROD and emails you through GitHub when the app is unhealthy or storage passes 80%.
 - **Costs.** Monthly, run `scripts/infra/terraform.sh usage` to see the whole account's usage against the free tier.
-- **Deleting lessons.** The app has no delete button yet. Deleting a lesson needs a signed-in owner (`DELETE /api/v1/lessons/<id>` with the `X-Confirm-Delete` header), so ask for it when storage runs low.
 - **Your files stay the source of truth.** Keep the original audio and `data/transcripts/`: they can rebuild every lesson. Back them up like other personal files.

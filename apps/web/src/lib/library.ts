@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSession } from "../session.tsx";
 import { NetworkError } from "./api.ts";
 import type { LocalDb } from "./db.ts";
+import type { OfflineLibrary } from "./offline.ts";
 
 export interface LibraryItem {
   lesson: Lesson;
@@ -50,18 +51,32 @@ export async function mergeLibrary(db: LocalDb, lessons: Lesson[]): Promise<Libr
   });
 }
 
-/** Saves the server's lesson list, keeping metadata of downloaded lessons it no longer lists. */
-async function cacheLessons(db: LocalDb, lessons: Lesson[]): Promise<void> {
+/**
+ * Saves the server's lesson list. A downloaded lesson the list no longer shows is kept, unless
+ * the server confirms it was deleted (for example on another device): then its download and
+ * progress are removed from this device too.
+ */
+export async function cacheLessons(
+  db: LocalDb,
+  offline: OfflineLibrary,
+  lessons: Lesson[],
+): Promise<void> {
   const listed = new Set(lessons.map((lesson) => lesson.id));
   const downloads = new Set((await db.all("downloads")).map((d) => d.lesson_id));
-  const kept = (await db.all("lessons")).filter(
-    (lesson) => !listed.has(lesson.id) && downloads.has(lesson.id),
-  );
+  const kept: Lesson[] = [];
+  for (const lesson of await db.all("lessons")) {
+    if (listed.has(lesson.id) || !downloads.has(lesson.id)) continue;
+    if (await offline.deletedOnServer(lesson.id)) {
+      await offline.forget(lesson.id);
+    } else {
+      kept.push(lesson);
+    }
+  }
   await db.replace("lessons", [...lessons, ...kept]);
 }
 
 export function useLibrary(): LibraryState & { reload: () => void } {
-  const { db, api, revision } = useSession();
+  const { db, api, offline, revision } = useSession();
   const [state, setState] = useState<LibraryState>({ status: "loading", items: [] });
   const [attempt, setAttempt] = useState(0);
   const reload = useCallback(() => setAttempt((a) => a + 1), []);
@@ -79,7 +94,7 @@ export function useLibrary(): LibraryState & { reload: () => void } {
       }
       try {
         const lessons = await api.lessons();
-        await cacheLessons(db, lessons);
+        await cacheLessons(db, offline, lessons);
         const items = await mergeLibrary(db, await db.all("lessons"));
         if (!cancelled) setState({ status: "ready", items, source: "server" });
       } catch (error) {
@@ -99,7 +114,7 @@ export function useLibrary(): LibraryState & { reload: () => void } {
     return () => {
       cancelled = true;
     };
-  }, [db, api, attempt]);
+  }, [db, api, offline, attempt]);
 
   // Re-merge local progress and downloads after a sync, without refetching.
   useEffect(() => {

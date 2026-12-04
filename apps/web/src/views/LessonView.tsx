@@ -166,6 +166,61 @@ function DownloadButton({ lesson, downloaded }: { lesson: Lesson; downloaded: bo
   );
 }
 
+/**
+ * Owner-only, explicit deletion: removes the lesson's audio, transcript and progress on the
+ * server (freeing its storage quota) and its download on this device. Other devices drop their
+ * download the next time their library loads online. Saved words are kept.
+ */
+function DeleteLessonConfirm({ lesson, onCancel }: { lesson: Lesson; onCancel: () => void }) {
+  const { offline } = useSession();
+  const online = useOnline();
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const remove = async () => {
+    setWorking(true);
+    setError(null);
+    try {
+      await offline.deleteLesson(lesson.id);
+      window.location.hash = "#/";
+    } catch (cause) {
+      setError(
+        cause instanceof NetworkError
+          ? "You are offline. Deleting a lesson needs a connection."
+          : cause instanceof Error
+            ? cause.message
+            : "The lesson could not be deleted.",
+      );
+      setWorking(false);
+    }
+  };
+  return (
+    <div className="confirm notice" role="alertdialog" aria-labelledby="delete-question">
+      <p id="delete-question">
+        Delete <strong>{lesson.title}</strong> permanently? Its audio, transcript and listening
+        progress are removed from the server and from your devices, and its storage is freed. Saved
+        words are kept. To listen again you must upload the recording again.
+      </p>
+      {error !== null && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <button
+        type="button"
+        className="button small danger"
+        disabled={working || !online}
+        onClick={() => void remove()}
+      >
+        <Icon name="trash" size={16} /> {working ? "Deleting…" : "Delete lesson"}
+      </button>
+      <button type="button" className="button small" disabled={working} onClick={onCancel}>
+        Cancel
+      </button>
+      {!online && <p className="muted small">Connect to the internet to delete.</p>}
+    </div>
+  );
+}
+
 function isTyping(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLElement &&
@@ -174,7 +229,8 @@ function isTyping(target: EventTarget | null): boolean {
 }
 
 function LessonPlayer({ data }: { data: Loaded }) {
-  const { sync } = useSession();
+  const { sync, me } = useSession();
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const prefs = usePreferences();
   const { lesson, transcript, timeline } = data;
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -435,7 +491,20 @@ function LessonPlayer({ data }: { data: Loaded }) {
         >
           <Icon name="scroll" size={16} /> Auto-scroll
         </button>
+        {me?.role === "owner" && (
+          <button
+            type="button"
+            className="button small"
+            aria-expanded={confirmingDelete}
+            onClick={() => setConfirmingDelete((open) => !open)}
+          >
+            <Icon name="trash" size={16} /> Delete
+          </button>
+        )}
       </div>
+      {confirmingDelete && (
+        <DeleteLessonConfirm lesson={lesson} onCancel={() => setConfirmingDelete(false)} />
+      )}
       <details className="notice">
         <summary>
           <Icon name="warning" size={16} />

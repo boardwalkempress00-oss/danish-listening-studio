@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 
 const LESSON = "Synthetic: Morgenmad";
@@ -246,4 +248,48 @@ test("removes all private data from the device", async ({ page }) => {
   await page.goto("/#/offline");
   await expect(page.getByText(/No downloads/)).toBeVisible();
   expect((await stored()).media).toBe(0);
+});
+
+test("deletes a lesson after confirmation, with its download, and frees its storage", async ({
+  page,
+  request,
+  baseURL,
+}) => {
+  const title = "Synthetic: I supermarkedet";
+  const usage = async () =>
+    (await (await request.get("/api/v1/usage")).json()) as {
+      stored_bytes: number;
+      lessons: number;
+    };
+  try {
+    await page.goto("/");
+    await page
+      .getByRole("link", { name: new RegExp(title) })
+      .first()
+      .click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await page.getByRole("button", { name: /Download/ }).click();
+    await expect(page.locator(".badge.success", { hasText: "Offline" })).toBeVisible();
+    const before = await usage();
+
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("permanently");
+    await page.getByRole("button", { name: "Delete lesson" }).click();
+
+    await expect(page).toHaveURL(/#\/$/);
+    await expect(page.locator(".cards").getByText("Synthetic: Morgenmad")).toBeVisible();
+    await expect(page.locator(".cards").getByText(title)).toHaveCount(0);
+    const after = await usage();
+    expect(after.lessons).toBe(before.lessons - 1);
+    expect(after.stored_bytes).toBeLessThan(before.stored_bytes);
+    await page.goto("/#/offline");
+    await expect(page.getByText(/No downloads/)).toBeVisible();
+  } finally {
+    // Restore the synthetic lesson for the other tests (the seed is idempotent).
+    const seed = fileURLToPath(new URL("../../../scripts/local/seed.mjs", import.meta.url));
+    const restored = spawnSync(process.execPath, [seed, "--api", baseURL ?? ""], {
+      encoding: "utf8",
+    });
+    expect(restored.status, restored.stderr).toBe(0);
+  }
 });

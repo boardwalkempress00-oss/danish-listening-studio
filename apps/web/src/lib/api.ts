@@ -13,6 +13,7 @@ import {
   type Me,
   type Progress,
   type ProgressUpdate,
+  type Transcript,
   type VocabularyEntry,
   type VocabularyUpdate,
 } from "@dls/shared";
@@ -120,6 +121,21 @@ export const api = {
   },
   transcriptResponse: (id: string, signal?: AbortSignal) =>
     request(`/lessons/${id}/transcript`, signal === undefined ? {} : { signal }),
+  /**
+   * Saves a corrected transcript (owner only). `baseSha256` is the version it was edited from;
+   * a newer version on the server makes this fail with 412 instead of overwriting it.
+   */
+  saveTranscript: (id: string, transcript: Transcript, baseSha256: string) =>
+    json<Lesson>(`/lessons/${id}/transcript/edit`, {
+      ...send("PUT", transcript),
+      headers: { "Content-Type": "application/json", "If-Match": `"${baseSha256}"` },
+    }),
+  /** Restores the AI-generated transcript (owner only), discarding the corrections. */
+  restoreTranscript: (id: string, baseSha256: string) =>
+    json<Lesson>(`/lessons/${id}/transcript/edit`, {
+      method: "DELETE",
+      headers: { "If-Match": `"${baseSha256}"` },
+    }),
   audioUrl: (id: string) => `${API_PREFIX}/lessons/${id}/audio`,
   audioResponse: (id: string, signal?: AbortSignal) =>
     request(`/lessons/${id}/audio`, signal === undefined ? {} : { signal }),

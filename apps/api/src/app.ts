@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { authenticate, type KeyResolver, type Principal, type Role, remoteKeys } from "./auth.ts";
 import { type Config, type Env, readConfig } from "./config.ts";
 import { AppError, notFound } from "./errors.ts";
+import { editingRoutes } from "./routes/editing.ts";
 import { ingestRoutes } from "./routes/ingest.ts";
 import { lessonRoutes } from "./routes/lessons.ts";
 import { mediaRoutes } from "./routes/media.ts";
@@ -85,6 +86,7 @@ export function createApp(options: { keys?: KeyResolver } = {}): Hono<AppEnv> {
   app.route("/api/v1", lessonRoutes);
   app.route("/api/v1", ingestRoutes);
   app.route("/api/v1", mediaRoutes);
+  app.route("/api/v1", editingRoutes);
   app.route("/api/v1", progressRoutes);
   app.route("/api/v1", vocabularyRoutes);
 

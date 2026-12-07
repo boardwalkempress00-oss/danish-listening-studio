@@ -10,8 +10,10 @@ import { Icon } from "../components/Icon.tsx";
 import { PlayerBar } from "../components/PlayerBar.tsx";
 import { type SavedWord, SaveWordDialog } from "../components/SaveWordDialog.tsx";
 import { Transcript } from "../components/Transcript.tsx";
+import { TranscriptEditor } from "../components/TranscriptEditor.tsx";
 import { ApiError, NetworkError } from "../lib/api.ts";
 import { formatBytes } from "../lib/format.ts";
+import { etagSha256 } from "../lib/offline.ts";
 import { PlayerController } from "../lib/player.ts";
 import { setPreferences, usePreferences } from "../lib/prefs.ts";
 import {
@@ -33,6 +35,8 @@ const REPEAT_TAIL_MS = 150;
 type Loaded = {
   lesson: Lesson;
   transcript: TranscriptDoc;
+  /** The transcript version shown (its SHA-256, the server ETag). */
+  transcriptSha: string;
   timeline: Timeline;
   audioSrc: string;
   objectUrl: boolean;
@@ -45,28 +49,51 @@ type LoadState =
   | { status: "ready"; data: Loaded }
   | { status: "error"; message: string; offline: boolean };
 
-function useLessonData(id: string, requestedStart: number | null): LoadState {
+function useLessonData(
+  id: string,
+  requestedStart: number | null,
+): LoadState & {
+  replace: (lesson: Lesson, transcript: TranscriptDoc, sha256: string) => void;
+  reload: () => void;
+} {
   const { db, api, offline } = useSession();
   const [state, setState] = useState<LoadState>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt triggers a manual reload
   useEffect(() => {
     let cancelled = false;
     let objectUrl: string | null = null;
     const load = async (): Promise<Loaded> => {
       const downloaded = await offline.isDownloaded(id);
-      let lesson = await db.get("lessons", id);
-      if (!downloaded || lesson === undefined) {
+      const cached = await db.get("lessons", id);
+      let lesson = cached;
+      let fresh = false;
+      try {
+        lesson = await api.lesson(id);
+        fresh = true;
+      } catch (error) {
+        // A download plays without the server (offline or signed out); otherwise only offline
+        // with cached metadata, as before.
+        if (lesson === undefined || (!downloaded && !(error instanceof NetworkError))) throw error;
+      }
+      const held = cached?.transcript.sha256 ?? null;
+      if (downloaded && fresh) {
+        // Corrected or restored since it was downloaded: update the downloaded copy first.
         try {
-          lesson = await api.lesson(id);
-        } catch (error) {
-          if (!(error instanceof NetworkError) || lesson === undefined) throw error;
+          await offline.refreshTranscript(lesson, held);
+        } catch {
+          // Keep the downloaded version; the next load retries.
         }
       }
       let transcript = downloaded ? await offline.transcript(id) : null;
-      if (transcript === null) {
-        const result = validateTranscript(await (await api.transcriptResponse(id)).json());
+      let transcriptSha = downloaded ? await offline.transcriptVersion(id, held) : null;
+      if (transcript === null || transcriptSha === null) {
+        const response = await api.transcriptResponse(id);
+        const result = validateTranscript(await response.json());
         if (!result.ok) throw new Error("The transcript is invalid.");
         transcript = result.value;
+        transcriptSha = etagSha256(response) ?? lesson.transcript.sha256;
       }
       objectUrl = downloaded ? await offline.audioUrl(id) : null;
       const local = await db.get("progress", id);
@@ -83,6 +110,7 @@ function useLessonData(id: string, requestedStart: number | null): LoadState {
       return {
         lesson,
         transcript,
+        transcriptSha,
         timeline: buildTimeline(transcript),
         audioSrc: objectUrl ?? api.audioUrl(id),
         objectUrl: objectUrl !== null,
@@ -119,9 +147,33 @@ function useLessonData(id: string, requestedStart: number | null): LoadState {
       cancelled = true;
       if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
     };
-  }, [id, requestedStart, db, api, offline]);
+  }, [id, requestedStart, db, api, offline, attempt]);
 
-  return state;
+  const replace = useCallback(
+    (lesson: Lesson, transcript: TranscriptDoc, sha256: string) => {
+      setState((current) =>
+        current.status === "ready"
+          ? {
+              status: "ready",
+              data: {
+                ...current.data,
+                lesson,
+                transcript,
+                transcriptSha: sha256,
+                timeline: buildTimeline(transcript),
+              },
+            }
+          : current,
+      );
+      // Keep this device's download and cached metadata on the new version.
+      void offline.storeTranscript(lesson.id, transcript, sha256);
+      void db.put("lessons", lesson);
+    },
+    [db, offline],
+  );
+  const reload = useCallback(() => setAttempt((a) => a + 1), []);
+
+  return { ...state, replace, reload };
 }
 
 function DownloadButton({ lesson, downloaded }: { lesson: Lesson; downloaded: boolean }) {
@@ -228,9 +280,21 @@ function isTyping(target: EventTarget | null): boolean {
   );
 }
 
-function LessonPlayer({ data }: { data: Loaded }) {
-  const { sync, me } = useSession();
+interface PlayerProps {
+  data: Loaded;
+  onTranscriptChange: (lesson: Lesson, transcript: TranscriptDoc, sha256: string) => void;
+  onReload: () => void;
+}
+
+/** How long the "saved" confirmation stays visible. */
+const NOTICE_MS = 4_000;
+
+function LessonPlayer({ data, onTranscriptChange, onReload }: PlayerProps) {
+  const { sync, me, api } = useSession();
+  const online = useOnline();
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const prefs = usePreferences();
   const { lesson, transcript, timeline } = data;
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -328,6 +392,36 @@ function LessonPlayer({ data }: { data: Loaded }) {
     setRepeatSegment(index);
     player.setRepeat(repeatRange(index));
   }, [player, repeatSegment, timeline, repeatRange]);
+
+  /** Repeat a given sentence (or stop repeating), from the editor. */
+  const repeatSentence = useCallback(
+    (index: number | null) => {
+      if (player === null) return;
+      setRepeatSegment(index);
+      player.setRepeat(index === null ? null : repeatRange(index));
+      if (index !== null) void player.play();
+    },
+    [player, repeatRange],
+  );
+
+  /** Play a sentence once from its start, from the editor. */
+  const playSentence = useCallback(
+    (index: number) => {
+      const segment = timeline.segments[index];
+      if (player === null || segment === undefined) return;
+      setRepeatSegment(null);
+      player.setRepeat(null);
+      player.seek(segment.start_ms);
+      void player.play();
+    },
+    [player, timeline],
+  );
+
+  useEffect(() => {
+    if (notice === null) return;
+    const timer = window.setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   const previous = useCallback(() => {
     if (player === null) return;
@@ -491,7 +585,21 @@ function LessonPlayer({ data }: { data: Loaded }) {
         >
           <Icon name="scroll" size={16} /> Auto-scroll
         </button>
-        {me?.role === "owner" && (
+        {me?.role === "owner" && !editing && (
+          <button
+            type="button"
+            className="button small"
+            disabled={!online}
+            title={online ? "Correct the Danish words and English translations" : "Connect to edit"}
+            onClick={() => {
+              setConfirmingDelete(false);
+              setEditing(true);
+            }}
+          >
+            <Icon name="edit" size={16} /> Edit transcript
+          </button>
+        )}
+        {me?.role === "owner" && !editing && (
           <button
             type="button"
             className="button small"
@@ -523,7 +631,36 @@ function LessonPlayer({ data }: { data: Loaded }) {
           </li>
         </ul>
       </details>
-      {player !== null && (
+      {notice !== null && (
+        <p className="toast" role="status">
+          <Icon name="check" size={16} /> {notice}
+        </p>
+      )}
+      {player !== null && editing && (
+        <TranscriptEditor
+          lesson={lesson}
+          transcript={transcript}
+          baseSha={data.transcriptSha}
+          api={api}
+          player={player}
+          timeline={timeline}
+          online={online}
+          repeatSegment={repeatSegment}
+          onRepeat={repeatSentence}
+          onPlay={playSentence}
+          onSaved={(updated, doc, sha, message) => {
+            onTranscriptChange(updated, doc, sha);
+            setEditing(false);
+            setNotice(message);
+          }}
+          onClose={() => setEditing(false)}
+          onReload={() => {
+            setEditing(false);
+            onReload();
+          }}
+        />
+      )}
+      {player !== null && !editing && (
         <Transcript
           player={player}
           timeline={timeline}
@@ -581,5 +718,12 @@ export function LessonView({ id, startMs }: { id: string; startMs: number | null
       </div>
     );
   }
-  return <LessonPlayer key={id} data={state.data} />;
+  return (
+    <LessonPlayer
+      key={id}
+      data={state.data}
+      onTranscriptChange={state.replace}
+      onReload={state.reload}
+    />
+  );
 }

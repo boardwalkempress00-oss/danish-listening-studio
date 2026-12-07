@@ -36,7 +36,8 @@ export interface Download {
 
 interface Stores {
   lessons: Lesson;
-  transcripts: { lesson_id: string; transcript: Transcript };
+  /** `sha256`: the version (server ETag) held; absent for downloads made before editing existed. */
+  transcripts: { lesson_id: string; transcript: Transcript; sha256?: string };
   downloads: Download;
   progress: LocalProgress;
   vocabulary: LocalVocabulary;

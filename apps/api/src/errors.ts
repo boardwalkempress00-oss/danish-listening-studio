@@ -16,6 +16,8 @@ const STATUS: Record<ErrorCode, number> = {
   translation_incomplete: 422,
   lesson_incomplete: 409,
   quota_exceeded: 507,
+  precondition_failed: 412,
+  precondition_required: 428,
   internal_error: 500,
 };
 

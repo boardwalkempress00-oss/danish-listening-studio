@@ -293,3 +293,73 @@ test("deletes a lesson after confirmation, with its download, and frees its stor
     expect(restored.status, restored.stderr).toBe(0);
   }
 });
+
+test("corrects a transcript, keeps highlighting, warns before leaving and restores the original", async ({
+  page,
+  request,
+}) => {
+  const title = "Synthetic: På arbejde";
+  await page.goto("/");
+  await page
+    .getByRole("link", { name: new RegExp(title) })
+    .first()
+    .click();
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  const id = /#\/lesson\/([0-9a-f]{32})/.exec(page.url())?.[1] as string;
+  const lesson = async () =>
+    (await (await request.get(`/api/v1/lessons/${id}`)).json()) as {
+      transcript: { sha256: string; edited: boolean };
+    };
+  try {
+    await page.getByRole("button", { name: "Edit transcript" }).click();
+    const editor = page.getByRole("region", { name: "Edit transcript" });
+    await editor.getByRole("button", { name: "Edit sentence 1" }).click();
+    await editor.getByRole("button", { name: "cykler", exact: true }).click();
+    const word = editor.getByRole("textbox", { name: "Word 2" });
+    await word.fill("cyklede");
+    await word.press("Enter");
+    await editor.getByLabel("English translation").fill("I cycled to work every day.");
+    await expect(editor.getByText("1 sentence changed")).toBeVisible();
+    await editor.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Transcript saved.")).toBeVisible();
+    expect((await lesson()).transcript.edited).toBe(true);
+
+    // Synchronized playback with the corrected word: tap to seek, then it is highlighted.
+    const corrected = page.locator(".word", { hasText: "cyklede" });
+    await corrected.click();
+    await expect(corrected).toHaveClass(/current/);
+    await expect(page.getByText("I cycled to work every day.")).toBeVisible();
+    expect((await audioState(page)).rate).toBe(1);
+
+    // Saved on the server: still there after a reload; the original is kept.
+    await page.reload();
+    await expect(page.locator(".word", { hasText: "cyklede" })).toBeVisible();
+    const original = await request.get(`/api/v1/lessons/${id}/transcript?version=original`);
+    expect(await original.text()).toContain("cykler");
+
+    // Unsaved changes: leaving asks first.
+    await page.getByRole("button", { name: "Edit transcript" }).click();
+    await editor.getByRole("button", { name: "Edit sentence 2" }).click();
+    await editor.getByLabel("Danish sentence").fill("Det tager cirka tyve minutter!");
+    page.once("dialog", (dialog) => void dialog.dismiss());
+    await page.getByRole("link", { name: "Back to library" }).click();
+    await expect(editor).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(id));
+
+    // Restore the AI transcript, after confirming.
+    await editor.getByRole("button", { name: /Restore original transcript/ }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("All corrections");
+    await page.getByRole("button", { name: "Restore original", exact: true }).click();
+    await expect(page.getByText("Original transcript restored.")).toBeVisible();
+    await expect(page.locator(".word", { hasText: "cykler" }).first()).toBeVisible();
+    expect((await lesson()).transcript.edited).toBe(false);
+  } finally {
+    // Leave the synthetic lesson as it was for the other tests.
+    const current = await lesson();
+    if (current.transcript.edited) {
+      await request.delete(`/api/v1/lessons/${id}/transcript/edit`, {
+        headers: { "X-DLS-Client": "e2e", "If-Match": `"${current.transcript.sha256}"` },
+      });
+    }
+  }
+});

@@ -230,3 +230,116 @@ describe("per-user isolation", () => {
     await expect(LocalDb.open("../etc")).rejects.toThrow(/user key/);
   });
 });
+
+describe("corrected transcripts on downloaded lessons", () => {
+  const ORIGINAL = "b".repeat(64);
+  const EDITED = "c".repeat(64);
+
+  function corrected() {
+    const doc = transcript();
+    (doc.segments[0] as { words: { text: string }[] }).words[1]!.text = "spiste";
+    doc.segments[0]!.text = "Jeg spiste i dag.";
+    return doc;
+  }
+
+  /** A server whose transcript version can be switched; counts transcript downloads. */
+  function server() {
+    const state = { sha: ORIGINAL, doc: transcript() as unknown, fetches: 0 };
+    const api = {
+      transcriptResponse: async () => {
+        state.fetches += 1;
+        return Response.json(state.doc, { headers: { ETag: `"${state.sha}"` } });
+      },
+      audioResponse: async () => new Response(AUDIO.slice()),
+      lesson: async () => theLesson(),
+    } as unknown as Api;
+    return { state, offline: new OfflineLibrary(db, api) };
+  }
+
+  const withVersion = (sha: string) =>
+    lesson({
+      ...theLesson(),
+      transcript: {
+        sha256: sha,
+        size_bytes: 100,
+        uploaded: true,
+        edited: sha !== ORIGINAL,
+        edited_at: null,
+      },
+    });
+
+  it("records the downloaded version from the ETag", async () => {
+    const { offline } = server();
+    await offline.download(withVersion(ORIGINAL));
+    expect(await offline.transcriptVersion(LESSON_ID, null)).toBe(ORIGINAL);
+  });
+
+  it("refreshes a downloaded transcript corrected elsewhere, once", async () => {
+    const { state, offline } = server();
+    await offline.download(withVersion(ORIGINAL));
+    state.sha = EDITED;
+    state.doc = corrected();
+    expect(await offline.refreshTranscript(withVersion(EDITED), ORIGINAL)).toBe(true);
+    expect((await offline.transcript(LESSON_ID))?.segments[0]?.text).toBe("Jeg spiste i dag.");
+    expect(await offline.transcriptVersion(LESSON_ID, null)).toBe(EDITED);
+    expect((await db.get("lessons", LESSON_ID))?.transcript.sha256).toBe(EDITED);
+    const fetches = state.fetches;
+    expect(await offline.refreshTranscript(withVersion(EDITED), ORIGINAL)).toBe(false);
+    expect(state.fetches).toBe(fetches);
+    // Audio is untouched and still plays from the device.
+    expect(await offline.audioUrl(LESSON_ID)).toMatch(/^blob:/);
+  });
+
+  it("keeps the downloaded version when the new one is invalid or unreachable", async () => {
+    const { state, offline } = server();
+    await offline.download(withVersion(ORIGINAL));
+    state.sha = EDITED;
+    state.doc = { broken: true };
+    await expect(offline.refreshTranscript(withVersion(EDITED), ORIGINAL)).rejects.toThrow(
+      /validation/,
+    );
+    expect(await offline.transcriptVersion(LESSON_ID, null)).toBe(ORIGINAL);
+    expect((await offline.transcript(LESSON_ID))?.segments[0]?.text).toBe(
+      transcript().segments[0]?.text,
+    );
+  });
+
+  it("treats downloads from before editing as the uploaded version", async () => {
+    const { state, offline } = server();
+    await offline.download(withVersion(ORIGINAL));
+    const record = await db.get("transcripts", LESSON_ID);
+    await db.put("transcripts", { lesson_id: LESSON_ID, transcript: record!.transcript });
+    expect(await offline.transcriptVersion(LESSON_ID, ORIGINAL)).toBe(ORIGINAL);
+    expect(await offline.refreshTranscript(withVersion(ORIGINAL), ORIGINAL)).toBe(false);
+    expect(state.fetches).toBe(1);
+  });
+
+  it("refreshes downloads when the library loads, and ignores lessons not downloaded", async () => {
+    const { state, offline } = server();
+    await offline.download(withVersion(ORIGINAL));
+    state.sha = EDITED;
+    state.doc = corrected();
+    await cacheLessons(db, offline, [withVersion(EDITED), lesson({ id: "e".repeat(32) })]);
+    expect(await offline.transcriptVersion(LESSON_ID, null)).toBe(EDITED);
+    expect(state.fetches).toBe(2);
+    // Offline: the library still loads and the downloaded version is kept.
+    state.sha = ORIGINAL;
+    const unreachable = new OfflineLibrary(db, {
+      transcriptResponse: async () => {
+        throw new NetworkError();
+      },
+    } as unknown as Api);
+    await cacheLessons(db, unreachable, [withVersion(ORIGINAL)]);
+    expect(await offline.transcriptVersion(LESSON_ID, null)).toBe(EDITED);
+  });
+
+  it("stores a version saved on this device without downloading it again", async () => {
+    const { state, offline } = server();
+    await offline.download(withVersion(ORIGINAL));
+    await offline.storeTranscript(LESSON_ID, corrected(), EDITED);
+    expect(await offline.transcriptVersion(LESSON_ID, null)).toBe(EDITED);
+    expect(state.fetches).toBe(1);
+    await offline.storeTranscript("e".repeat(32), corrected(), EDITED);
+    expect(await db.get("transcripts", "e".repeat(32))).toBeUndefined();
+  });
+});

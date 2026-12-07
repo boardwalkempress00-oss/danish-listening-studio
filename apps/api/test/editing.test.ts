@@ -375,9 +375,8 @@ describe("automatic English for corrected Danish", () => {
     ).json()) as EditResult;
     const back = structuredClone(first.transcript);
     back.segments[0] = withDanishText(back.segments[0]!, doc.segments[0]!.text);
-    const response = await save(f.id, back, `"${first.lesson.transcript.sha256}"`, {
-      env: { AI: ai },
-    });
+    // No translation is needed, so no translator is either.
+    const response = await save(f.id, back, `"${first.lesson.transcript.sha256}"`);
     const result = (await response.json()) as EditResult;
     expect(calls).toHaveLength(1);
     expect(result.transcript.segments[0]!.translations).toEqual(doc.segments[0]!.translations);

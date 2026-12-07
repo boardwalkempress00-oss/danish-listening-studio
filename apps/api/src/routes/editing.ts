@@ -229,10 +229,15 @@ editingRoutes.put("/lessons/:id/transcript/edit", async (c) => {
   let edited: Transcript = result.value;
   let bytes: Uint8Array<ArrayBuffer> = received;
   if (plan.document !== result.value || plan.sentences.length > 0) {
-    const english = await translateWithinLimit(
-      c,
-      plan.sentences.map((index) => danishOf(plan.document.segments[index] as TranscriptSegment)),
-    );
+    const english =
+      plan.sentences.length === 0
+        ? []
+        : await translateWithinLimit(
+            c,
+            plan.sentences.map((index) =>
+              danishOf(plan.document.segments[index] as TranscriptSegment),
+            ),
+          );
     edited = withTranslations(
       plan.document,
       new Map(plan.sentences.map((index, k) => [index, english[k] as string])),

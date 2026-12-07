@@ -39,7 +39,21 @@ Speech recognition misspells names and mishears words, and machine translation f
    - When the library or the lesson loads online and the server names another version, the device downloads and validates the new one before replacing the old. On failure it keeps the old, playable copy.
    - Downloads from before this change count as the uploaded version.
 
-## Consequences
+## Alternatives considered
+
+- **Overwrite `transcript.json` in place.** Simplest, but loses the AI original and breaks the uploader's checksum skip, so a retried upload would either fail or replace the correction. Rejected.
+- **Store corrections as a patch in D1.** Keeps R2 untouched, but every transcript read would merge patches in the Worker and the offline client would need the same merge logic. Rejected for complexity.
+- **Free re-segmentation (move, add or delete sentences).** Rejected: sentence IDs anchor vocabulary context, progress and repeat; changing them needs reprocessing.
+- **Keep a full edit history.** Not needed for one owner; it would multiply storage. Rejected.
+
+## Positive consequences
+
+- The AI transcript stays byte-identical and always recoverable (`?version=original`, Restore).
+- Upload and batch retries cannot overwrite a correction: the uploader compares the original's checksum.
+- Lesson IDs, audio, progress and vocabulary are untouched; clients see a new transcript SHA and refresh downloads.
+- Concurrent edits from two devices are detected (If-Match, 412) instead of silently lost.
+
+## Negative consequences and trade-offs
 
 - Each corrected lesson stores a second transcript, typically 50–1,800 KiB, counted against the quota.
 - Only the latest correction and the original are kept. There is no history of intermediate corrections.
@@ -47,3 +61,17 @@ Speech recognition misspells names and mishears words, and machine translation f
 - `GET /lessons/:id/transcript?version=original` serves the AI transcript, for comparison and recovery.
 - **CPU cost.** A save parses and validates the corrected document and parses the original. The original is trusted: it passed the contract at ingestion and is never modified. Sentences are compared field by field. For the largest real transcript (1 MB compact JSON, about 1,000 sentences) this takes about 7 ms locally, comparable to its ingestion upload, within the Workers free plan.
 - **Rollback.** Migration 0004 only adds nullable columns. A Worker rolled back to a version without editing ignores them and serves the uploaded transcripts until the newer version is deployed again; no data is lost.
+
+## Mitigation strategies
+
+- Corrections count towards the existing 2 GiB quota; a save that would exceed it is refused with 507 before anything is written.
+- Word timing for changed words is derived only from the old words' times (1:1, interpolation inside the old span or the pause between neighbours), never invented outside the sentence; estimated words are marked with `probability: null` and shown dotted in the editor.
+- An interrupted save can leave an orphan object; it is excluded from the served version and removed with the lesson (prefix delete).
+- The editor keeps unsaved corrections locally on network errors and warns before leaving.
+
+## Conditions for revisiting
+
+- More than one person edits the same library, or edit history is requested.
+- Sentence boundaries prove wrong often enough that boundary editing is worth a re-alignment step.
+- Correction storage approaches a meaningful share of the quota.
+- Save CPU time approaches the Workers free-plan limit for the largest transcripts.

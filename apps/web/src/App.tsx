@@ -153,7 +153,8 @@ export function App() {
           >
             CC-BY-4.0
           </a>
-          . Danish transcripts by Whisper. Machine output may contain errors.
+          ; English for sentences you correct by M2M100 (Meta) on Cloudflare Workers AI. Danish
+          transcripts by Whisper. Machine output may contain errors.
         </p>
       </footer>
     </div>

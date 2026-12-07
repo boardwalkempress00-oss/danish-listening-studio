@@ -70,6 +70,25 @@ test("the storage quotas stay within the agreed budget (ADR 0010)", () => {
   assert.ok(total <= 2.7e9, `${total} bytes`);
 });
 
+test("translation stays within the free Workers AI allowance (ADR 0012)", () => {
+  for (const name of ["dev", "test", "prod"]) {
+    const config = renderConfig(
+      template,
+      name,
+      inputs({ DLS_APP_HOSTNAME: `dls-${name}.example.com` }),
+    );
+    assert.deepEqual(config.ai, { binding: "AI" });
+  }
+  assert.equal(template.ai, undefined, "no Workers AI binding in local development and tests");
+  const limit = (name) => Number(template.env[name].vars.MAX_TRANSLATION_CHARACTERS_PER_DAY);
+  // m2m100-1.2b: 31,050 Neurons per million tokens, in and out. Danish averages well over 3
+  // characters per token; English output is about as long as the input. All three environments
+  // share the account's 10,000 free Neurons per day; keep the worst case under a third of it.
+  const tokens = ((limit("dev") + limit("test") + limit("prod")) / 3) * 2;
+  const neurons = (tokens * 31_050) / 1e6;
+  assert.ok(neurons < 10_000 / 3, `${Math.round(neurons)} Neurons per day`);
+});
+
 test("refuses missing, placeholder or invalid inputs without echoing values", () => {
   assert.throws(
     () => renderConfig(template, "dev", inputs({ DLS_ACCESS_AUD: "", DLS_ALLOWED_EMAILS: "x" })),

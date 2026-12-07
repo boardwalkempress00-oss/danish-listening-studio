@@ -67,7 +67,8 @@ export interface CallOptions {
   headers?: Record<string, string>;
   json?: unknown;
   body?: BodyInit;
-  env?: Partial<Record<string, string>>;
+  /** Binding and variable overrides (strings, or binding stand-ins such as AI). */
+  env?: Partial<Record<string, unknown>>;
   withoutClientHeader?: boolean;
   /** Request origin (default https://api.test); development authentication needs loopback. */
   origin?: string;

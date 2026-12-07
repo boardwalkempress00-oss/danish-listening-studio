@@ -8,6 +8,7 @@ import {
   API_PREFIX,
   CLIENT_HEADER,
   CONFIRM_DELETE_HEADER,
+  type EditResult,
   type ErrorResponse,
   type Lesson,
   type Me,
@@ -126,7 +127,7 @@ export const api = {
    * a newer version on the server makes this fail with 412 instead of overwriting it.
    */
   saveTranscript: (id: string, transcript: Transcript, baseSha256: string) =>
-    json<Lesson>(`/lessons/${id}/transcript/edit`, {
+    json<EditResult>(`/lessons/${id}/transcript/edit`, {
       ...send("PUT", transcript),
       headers: { "Content-Type": "application/json", "If-Match": `"${baseSha256}"` },
     }),

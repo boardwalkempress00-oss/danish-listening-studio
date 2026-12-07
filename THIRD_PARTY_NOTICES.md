@@ -16,6 +16,12 @@ Machine-learning models used by Danish Listening Studio. They are not distribute
 
 The web app shows this credit, with links to OPUS-MT and the licence, in the footer of every page.
 
+## Translation of corrected sentences: M2M100 on Cloudflare Workers AI
+
+- **Model:** `@cf/meta/m2m100-1.2b`, Meta's [M2M100](https://huggingface.co/facebook/m2m100_1.2B) (1.2B parameters), hosted by Cloudflare Workers AI. It is not downloaded: the Worker calls it through its `AI` binding ([ADR 0012](docs/architecture/adr/0012-automatic-retranslation.md)).
+- **Licence:** MIT.
+- **Use:** only sentences whose Danish the owner corrected, and only when the owner left their English unchanged.
+
 ## Transcription: Whisper
 
 - **Model:** [`mlx-community/whisper-medium-mlx`](https://huggingface.co/mlx-community/whisper-medium-mlx), revision `7fc08c4eac4c316526498f147dfdee6f6303f975`. This is an MLX conversion of OpenAI's Whisper Medium.

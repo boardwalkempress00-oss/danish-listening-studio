@@ -1,6 +1,6 @@
 # ADR 0011: Owner Corrections of Transcripts
 
-- **Status:** Accepted
+- **Status:** Accepted; extended by [ADR 0012](0012-automatic-retranslation.md) (automatic English for corrected Danish)
 - **Date:** 2026-12-07
 
 ## Context

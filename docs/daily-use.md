@@ -64,10 +64,12 @@ Speech recognition sometimes misspells names or mishears a word. To fix it:
 3. Fix it:
    - **One word:** tap the word, type the correction and press Enter. Type a space to split a word; clear the word to remove it.
    - **Whole sentence:** edit the **Danish sentence** box. Words can be added, removed or joined.
-   - **Translation:** edit the **English translation** box.
-4. Tap **Save**. "Transcript saved." confirms it, and your other devices pick up the correction the next time they open the library online, including downloaded lessons.
+   - **Translation:** you don't need to. When you correct the Danish and leave the English as it is, the English is translated again from your corrected Danish when you save (the old English is struck through until then). To use your own English instead, edit the **English translation** box: what you write is kept.
+4. Tap **Save**. "Transcript saved. English translated for 1 sentence." confirms it, and your other devices pick up the correction the next time they open the library online, including downloaded lessons.
 
 Unchanged words keep their exact timing. New or re-spaced words get estimated timing within the sentence (dotted underline in the editor), and highlighting, tapping words and **Repeat sentence** keep working. Sentence start and end times never change.
+
+If the translation can't be made (for example, Cloudflare's AI service is busy, or today's translation allowance is used up), nothing is saved and your corrections stay in the editor: try again later, or write the English yourself. Automatic translation runs on Cloudflare, so it works from your iPhone with your Mac switched off. Only the corrected Danish sentences are sent to it.
 
 **Cancel** discards your changes, and the app asks before leaving with unsaved changes. If the transcript was changed on another device in the meantime, saving stops and offers to load the latest version instead of overwriting it.
 

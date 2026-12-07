@@ -14,6 +14,8 @@ const STATUS: Record<ErrorCode, number> = {
   range_not_satisfiable: 416,
   integrity_mismatch: 422,
   translation_incomplete: 422,
+  translation_unavailable: 503,
+  translation_limit_exceeded: 429,
   lesson_incomplete: 409,
   quota_exceeded: 507,
   precondition_failed: 412,

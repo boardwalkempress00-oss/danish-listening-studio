@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   alignWords,
   editProblems,
+  planRetranslation,
   segmentChanged,
   type Transcript,
   type TranscriptSegment,
@@ -11,6 +12,7 @@ import {
   validateTranscript,
   withDanishText,
   withEnglishText,
+  withTranslations,
 } from "../src/index.ts";
 
 const w = (text: string, start_ms: number, end_ms: number, probability: number | null = 0.9) => ({
@@ -274,5 +276,81 @@ describe("editProblems", () => {
 
   it("tokenizes at any whitespace", () => {
     expect(tokenize(" a\tb\n c ")).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("planRetranslation", () => {
+  /** Sentence 0 as uploaded, sentence 1 a music marker without words or English. */
+  const music = (): TranscriptSegment => ({
+    id: 1,
+    start_ms: 3500,
+    end_ms: 4500,
+    text: "♪",
+    words: [],
+    translations: {},
+  });
+  const original = () => doc([sentence(), music()]);
+
+  it("asks for new English when only the Danish changed", () => {
+    const edited = original();
+    edited.segments[0] = withDanishText(edited.segments[0]!, "Jeg spiste rugbrød i dag.");
+    const plan = planRetranslation(original(), original(), edited);
+    expect(plan.sentences).toEqual([0]);
+    expect(plan.document).toEqual(edited);
+    // The stale English is not accepted on its own, but a pending translation is.
+    expect(editProblems(original(), plan.document, new Set(plan.sentences))).toEqual([]);
+  });
+
+  it("keeps English the owner wrote and unchanged sentences", () => {
+    const edited = original();
+    edited.segments[0] = withEnglishText(
+      withDanishText(edited.segments[0]!, "Jeg spiste rugbrød i dag."),
+      "I ate rye bread today.",
+    );
+    const plan = planRetranslation(original(), original(), edited);
+    expect(plan.sentences).toEqual([]);
+    // Nothing to settle: the very same document (its bytes are stored as sent).
+    expect(plan.document).toBe(edited);
+  });
+
+  it("ignores spacing-only changes", () => {
+    const edited = original();
+    edited.segments[0] = { ...edited.segments[0]!, text: "  Jeg spiser rugbrød  i dag. " };
+    expect(planRetranslation(original(), original(), edited).sentences).toEqual([]);
+  });
+
+  it("uses the uploaded English when the Danish is back to the original", () => {
+    const base = original();
+    base.segments[0] = withEnglishText(
+      withDanishText(base.segments[0]!, "Jeg spiste rugbrød i dag."),
+      "I ate rye bread today.",
+    );
+    const edited = structuredClone(base);
+    edited.segments[0] = withDanishText(base.segments[0]!, "Jeg spiser rugbrød i dag.");
+    const plan = planRetranslation(original(), base, edited);
+    expect(plan.sentences).toEqual([]);
+    expect(plan.document.segments[0]!.translations.en?.text).toBe("I eat rye bread today.");
+  });
+
+  it("translates speech typed into a sentence that had none, and drops English without speech", () => {
+    const edited = original();
+    edited.segments[1] = withDanishText(edited.segments[1]!, "Hm, ja.");
+    edited.segments[0] = withDanishText(edited.segments[0]!, "♪");
+    const plan = planRetranslation(original(), original(), edited);
+    expect(plan.sentences).toEqual([1]);
+    expect(plan.document.segments[0]!.translations).toEqual({});
+    expect(editProblems(original(), plan.document)).toEqual([
+      "sentence 2: the English translation is empty",
+    ]);
+    const done = withTranslations(plan.document, new Map([[1, " Hm, yes. "]]));
+    expect(done.segments[1]!.translations.en?.text).toBe("Hm, yes.");
+    expect(done.segments[0]).toBe(plan.document.segments[0]);
+    expect(editProblems(original(), done)).toEqual([]);
+    expect(validateTranscript(done).ok).toBe(true);
+  });
+
+  it("plans nothing for a different number of sentences (rejected by editProblems)", () => {
+    const edited = doc([sentence()]);
+    expect(planRetranslation(original(), original(), edited).sentences).toEqual([]);
   });
 });

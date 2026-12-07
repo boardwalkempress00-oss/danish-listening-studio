@@ -147,6 +147,10 @@ export function assertSafe(config, environment) {
   if (database?.database_name !== `dls-${environment}`) fail("Unexpected D1 database name.");
   const bucket = config.r2_buckets?.[0];
   if (bucket?.bucket_name !== `dls-${environment}-media`) fail("Unexpected R2 bucket name.");
+  if (config.ai?.binding !== "AI") fail("The Workers AI binding (translation) is missing.");
+  if (!/^[1-9][0-9]*$/.test(config.vars.MAX_TRANSLATION_CHARACTERS_PER_DAY ?? "")) {
+    fail("MAX_TRANSLATION_CHARACTERS_PER_DAY must be a positive integer.");
+  }
 }
 
 export function outputPath(environment) {

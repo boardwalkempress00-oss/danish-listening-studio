@@ -1,4 +1,5 @@
 /** API contract v1 shared by the Worker, the uploader and the web app. */
+import type { Transcript } from "./transcript.ts";
 
 export const API_PREFIX = "/api/v1";
 /** Required on every state-changing request (CSRF defence: forces a CORS preflight). */
@@ -31,11 +32,22 @@ export type ErrorCode =
   | "range_not_satisfiable"
   | "integrity_mismatch"
   | "translation_incomplete"
+  | "translation_unavailable"
+  | "translation_limit_exceeded"
   | "lesson_incomplete"
   | "quota_exceeded"
   | "precondition_failed"
   | "precondition_required"
   | "internal_error";
+
+/** Response of saving a transcript correction. */
+export interface EditResult {
+  lesson: Lesson;
+  /** The saved transcript, including any English translated automatically. */
+  transcript: Transcript;
+  /** How many sentences got machine-translated English. */
+  translated: number;
+}
 
 export interface ErrorResponse {
   error: { code: ErrorCode; message: string; request_id: string; details?: string[] };

@@ -318,11 +318,23 @@ test("corrects a transcript, keeps highlighting, warns before leaving and restor
     const word = editor.getByRole("textbox", { name: "Word 2" });
     await word.fill("cyklede");
     await word.press("Enter");
-    await editor.getByLabel("English translation").fill("I cycled to work every day.");
+    // Only the Danish was corrected: its English is translated again on Save (locally by the
+    // stand-in translator, in deployed environments by Workers AI).
+    await expect(editor.getByText(/translated again from your corrected Danish/)).toBeVisible();
     await expect(editor.getByText("1 sentence changed")).toBeVisible();
     await editor.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Transcript saved.")).toBeVisible();
+    await expect(
+      page.getByText("Transcript saved. English translated for 1 sentence."),
+    ).toBeVisible();
     expect((await lesson()).transcript.edited).toBe(true);
+    await expect(page.getByText(/^\[EN\] .*cyklede/)).toBeVisible();
+
+    // English written by hand is kept as written.
+    await page.getByRole("button", { name: "Edit transcript" }).click();
+    await editor.getByRole("button", { name: "Edit sentence 1" }).click();
+    await editor.getByLabel("English translation").fill("I cycled to work every day.");
+    await editor.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText("Transcript saved.", { exact: true })).toBeVisible();
 
     // Synchronized playback with the corrected word: tap to seek, then it is highlighted.
     const corrected = page.locator(".word", { hasText: "cyklede" });

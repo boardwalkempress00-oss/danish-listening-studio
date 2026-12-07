@@ -20,6 +20,7 @@ Cloudflare Worker (Hono, TypeScript) that owns all access to D1 and R2. Design: 
 | `GET`/`HEAD /lessons/:id/audio`                    | owner                    | Audio with single-range `206`/`416`, ETag, `If-Range`                           |
 | `GET /lessons/:id/transcript`                      | owner                    | Bilingual transcript: the correction if any; `?version=original` for the AI one |
 | `PUT /lessons/:id/transcript/edit`                 | owner                    | Save a corrected transcript; needs `If-Match: "<sha256>"` (412 if stale)        |
+| `GET /translation/check`                           | owner, monitor           | Translate a fixed invented sentence with Workers AI (release check)             |
 | `DELETE /lessons/:id/transcript/edit`              | owner                    | Restore the AI transcript; needs `If-Match`                                     |
 | `GET /progress`, `GET`/`PUT /lessons/:id/progress` | owner                    | Playback progress, last write by client time wins                               |
 | `GET /vocabulary`, `PUT`/`DELETE /vocabulary/:id`  | owner                    | Vocabulary entries (client UUIDs) with optional sentence context                |

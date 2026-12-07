@@ -153,6 +153,9 @@ async function main() {
     String(PORT),
     "--var",
     `DEV_AUTH_EMAIL:${DEV_EMAIL}`,
+    // Workers AI is not available locally: corrected sentences get stand-in "[EN] …" English.
+    "--var",
+    "DEV_FAKE_TRANSLATION:1",
     "--show-interactive-dev-session=false",
     ...persist,
   ];

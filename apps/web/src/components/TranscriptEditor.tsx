@@ -10,6 +10,7 @@
 import {
   editProblems,
   type Lesson,
+  planRetranslation,
   segmentChanged,
   type Transcript,
   type TranscriptSegment,
@@ -116,11 +117,17 @@ export function TranscriptEditor({
     () => ({ ...transcript, segments: draft }),
     [transcript, draft],
   );
+  // Sentences that will get machine-translated English when saved.
+  const plan = useMemo(
+    () => planRetranslation(transcript, transcript, edited),
+    [transcript, edited],
+  );
+  const pending = useMemo(() => new Set(plan.sentences), [plan]);
   const problems = useMemo(() => {
     if (!dirty) return [];
-    const result = validateTranscript(edited);
-    return result.ok ? editProblems(transcript, edited) : result.errors;
-  }, [dirty, edited, transcript]);
+    const result = validateTranscript(plan.document);
+    return result.ok ? editProblems(transcript, plan.document, pending) : result.errors;
+  }, [dirty, plan, pending, transcript]);
 
   // Unsaved changes: ask before closing the page or navigating away.
   const dirtyRef = useRef(dirty);
@@ -153,9 +160,17 @@ export function TranscriptEditor({
     if (!dirty || problems.length > 0) return;
     setStatus({ kind: "saving" });
     try {
-      const updated = await api.saveTranscript(lesson.id, edited, baseSha);
+      const result = await api.saveTranscript(lesson.id, edited, baseSha);
       dirtyRef.current = false;
-      onSaved(updated, edited, updated.transcript.sha256, "Transcript saved.");
+      const n = result.translated;
+      onSaved(
+        result.lesson,
+        result.transcript,
+        result.lesson.transcript.sha256,
+        n === 0
+          ? "Transcript saved."
+          : `Transcript saved. English translated for ${n} sentence${n === 1 ? "" : "s"}.`,
+      );
     } catch (error) {
       if (error instanceof ApiError && error.status === 412) {
         setStatus({ kind: "conflict" });
@@ -212,9 +227,13 @@ export function TranscriptEditor({
     <section className="editor" aria-label="Edit transcript">
       <div className="editor-bar">
         <p className="editor-state" role="status">
-          {dirty
-            ? `${changed.length} sentence${changed.length === 1 ? "" : "s"} changed`
-            : "No changes"}
+          {saving
+            ? pending.size > 0
+              ? "Translating and saving…"
+              : "Saving…"
+            : dirty
+              ? `${changed.length} sentence${changed.length === 1 ? "" : "s"} changed`
+              : "No changes"}
           {lesson.transcript.edited && !dirty && <span className="badge">Corrected</span>}
         </p>
         <div className="editor-actions">
@@ -263,7 +282,8 @@ export function TranscriptEditor({
       <p className="muted small editor-help">
         Tap a sentence to correct it. Tap a word to fix just that word: type a space to split it, or
         clear it to remove it. Sentence times stay as they are; words with estimated timing are
-        underlined with dots.
+        underlined with dots. When you correct the Danish, its English is translated again on Save,
+        unless you write the English yourself.
       </p>
       <ol className="editor-list">
         {draft.map((segment, index) => (
@@ -275,6 +295,7 @@ export function TranscriptEditor({
             saved={saved[index] as TranscriptSegment}
             selected={selected === index}
             changed={segment !== saved[index] && changed.includes(index)}
+            retranslate={pending.has(index)}
             active={position.segment === index}
             repeating={repeatSegment === index}
             onSelect={setSelected}
@@ -331,6 +352,8 @@ interface SegmentProps {
   saved: TranscriptSegment;
   selected: boolean;
   changed: boolean;
+  /** Its English will be machine-translated from the corrected Danish on Save. */
+  retranslate: boolean;
   active: boolean;
   repeating: boolean;
   onSelect: (index: number | null) => void;
@@ -345,6 +368,7 @@ const EditorSegment = memo(function EditorSegment({
   saved,
   selected,
   changed,
+  retranslate,
   active,
   repeating,
   onSelect,
@@ -366,10 +390,14 @@ const EditorSegment = memo(function EditorSegment({
           <span className="timestamp">{formatTime(segment.start_ms)}</span>
           <span className="editor-texts">
             <span lang="da">{segment.text.trim() || "(no text)"}</span>
-            {english !== "" && (
-              <span className="english" lang="en">
-                {english}
-              </span>
+            {retranslate ? (
+              <span className="english pending">English will be translated on Save</span>
+            ) : (
+              english !== "" && (
+                <span className="english" lang="en">
+                  {english}
+                </span>
+              )
             )}
           </span>
           {changed && <span className="badge">Changed</span>}
@@ -384,6 +412,7 @@ const EditorSegment = memo(function EditorSegment({
         segment={segment}
         saved={saved}
         changed={changed}
+        retranslate={retranslate}
         repeating={repeating}
         onClose={() => onSelect(null)}
         onUpdate={onUpdate}
@@ -399,6 +428,7 @@ function SentenceForm({
   segment,
   saved,
   changed,
+  retranslate,
   repeating,
   onClose,
   onUpdate,
@@ -410,6 +440,7 @@ function SentenceForm({
   const [word, setWord] = useState<{ index: number; text: string } | null>(null);
   const danishId = `danish-${index}`;
   const englishId = `english-${index}`;
+  const englishNote = `english-note-${index}`;
 
   const changeDanish = (value: string) => {
     setDanish(value);
@@ -521,9 +552,17 @@ function SentenceForm({
           lang="en"
           rows={2}
           value={english}
+          className={retranslate ? "stale" : undefined}
+          aria-describedby={retranslate ? englishNote : undefined}
           onChange={(event) => changeEnglish(event.target.value)}
         />
       </label>
+      {retranslate && (
+        <p id={englishNote} className="muted small">
+          This English is for the previous Danish. It will be translated again from your corrected
+          Danish when you save. Edit it here to keep your own English instead.
+        </p>
+      )}
     </div>
   );
 }

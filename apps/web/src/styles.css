@@ -1345,3 +1345,12 @@ a.card:hover {
   color: #ffffff;
   box-shadow: var(--shadow);
 }
+
+/* Corrected Danish whose English is translated again on Save. */
+.editor-summary .english.pending {
+  font-style: italic;
+}
+.field textarea.stale {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+}

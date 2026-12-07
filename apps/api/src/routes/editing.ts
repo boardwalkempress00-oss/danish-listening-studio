@@ -1,10 +1,15 @@
 import {
+  danishOf,
   EDIT_TRANSLATION_LANGUAGE,
+  type EditResult,
   editProblems,
+  planRetranslation,
   sha256Hex,
   type Transcript,
+  type TranscriptSegment,
   untranslatedSegments,
   validateTranscript,
+  withTranslations,
 } from "@dls/shared";
 import { Hono } from "hono";
 import { type AppContext, type AppEnv, allow } from "../app.ts";
@@ -19,6 +24,17 @@ import {
   toLesson,
   transcriptKey,
 } from "../lessons.ts";
+import {
+  fakeTranslator,
+  MAX_SENTENCES_PER_SAVE,
+  reserveCharacters,
+  TRANSLATION_MODEL,
+  TranslationFailed,
+  type Translator,
+  translationLimitReached,
+  translationUnavailable,
+  workersAiTranslator,
+} from "../translation.ts";
 import { invalid } from "../validation.ts";
 import { lessonId } from "./lessons.ts";
 
@@ -33,6 +49,10 @@ import { lessonId } from "./lessons.ts";
  * (412). The uploaded transcript is never modified: corrections are stored as a separate R2
  * object named by their SHA-256, and D1 records which version is served. The swap is a single
  * conditional D1 update; objects that lose a race or are replaced are deleted afterwards.
+ *
+ * Sentences whose Danish was corrected while their English was left as it was get new English
+ * from machine translation before anything is stored (`planRetranslation`), so a save never
+ * keeps English that describes the old Danish. If translation fails, nothing is saved.
  */
 export const editingRoutes = new Hono<AppEnv>();
 
@@ -85,6 +105,47 @@ async function readJson(c: AppContext, key: string): Promise<unknown> {
   return object.json();
 }
 
+function translatorFor(c: AppContext): Translator {
+  if (c.var.config.fakeTranslation) return fakeTranslator;
+  if (c.env.AI === undefined) throw translationUnavailable("no AI binding");
+  return workersAiTranslator(c.env.AI);
+}
+
+/** English for `danish`, within today's allowance. Throws instead of returning less. */
+export async function translateWithinLimit(
+  c: AppContext,
+  danish: readonly string[],
+): Promise<string[]> {
+  const translator = translatorFor(c);
+  const characters = danish.reduce((sum, text) => sum + text.length, 0);
+  if (
+    !(await reserveCharacters(c.env.DB, characters, c.var.config.maxTranslationCharactersPerDay))
+  ) {
+    throw translationLimitReached();
+  }
+  const started = Date.now();
+  try {
+    const english = await translator.translate(danish);
+    if (english.length !== danish.length) throw new TranslationFailed("wrong number of results");
+    console.log(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        level: "info",
+        event: "translation",
+        request_id: c.var.requestId,
+        sentences: danish.length,
+        characters,
+        duration_ms: Date.now() - started,
+      }),
+    );
+    return english;
+  } catch (error) {
+    throw translationUnavailable(
+      error instanceof TranslationFailed ? error.message : "translator error",
+    );
+  }
+}
+
 /** Points the lesson at `edited` (null: the uploaded transcript) if it still serves `base`. */
 async function swap(
   c: AppContext,
@@ -124,8 +185,8 @@ editingRoutes.put("/lessons/:id/transcript/edit", async (c) => {
   if (type !== "application/json") {
     throw new AppError("unsupported_media_type", "Content-Type must be application/json.");
   }
-  const bytes = new Uint8Array(await c.req.arrayBuffer());
-  if (bytes.length > c.var.config.maxTranscriptBytes) {
+  const received = new Uint8Array(await c.req.arrayBuffer());
+  if (received.length > c.var.config.maxTranscriptBytes) {
     throw new AppError(
       "payload_too_large",
       `Transcript exceeds ${c.var.config.maxTranscriptBytes} bytes.`,
@@ -133,7 +194,7 @@ editingRoutes.put("/lessons/:id/transcript/edit", async (c) => {
   }
   let data: unknown;
   try {
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+    data = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(received));
   } catch {
     throw invalid("The transcript is not valid UTF-8 JSON.");
   }
@@ -144,15 +205,51 @@ editingRoutes.put("/lessons/:id/transcript/edit", async (c) => {
       details: result.errors,
     });
   }
-  const edited: Transcript = result.value;
   // The uploaded transcript passed the full contract at ingestion and is never modified.
   const original = (await readJson(c, transcriptKey(lesson.id))) as Transcript;
-  const problems = editProblems(original, edited);
+  const served =
+    lesson.edited_sha256 === null
+      ? original
+      : ((await readJson(c, editedTranscriptKey(lesson.id, lesson.edited_sha256))) as Transcript);
+  const plan = planRetranslation(original, served, result.value);
+  const problems = editProblems(original, plan.document, new Set(plan.sentences));
   if (problems.length > 0) {
     throw new AppError("invalid_request", "The correction is not allowed.", {
       status: 422,
       details: problems,
     });
+  }
+  if (plan.sentences.length > MAX_SENTENCES_PER_SAVE) {
+    throw new AppError(
+      "invalid_request",
+      `At most ${MAX_SENTENCES_PER_SAVE} sentences can be translated per save; save your corrections in parts.`,
+      { status: 422 },
+    );
+  }
+  let edited: Transcript = result.value;
+  let bytes: Uint8Array<ArrayBuffer> = received;
+  if (plan.document !== result.value || plan.sentences.length > 0) {
+    const english = await translateWithinLimit(
+      c,
+      plan.sentences.map((index) => danishOf(plan.document.segments[index] as TranscriptSegment)),
+    );
+    edited = withTranslations(
+      plan.document,
+      new Map(plan.sentences.map((index, k) => [index, english[k] as string])),
+    );
+    // The final document must pass the full contract and editing rules on its own.
+    const final = validateTranscript(edited);
+    const remaining = final.ok ? editProblems(original, edited) : final.errors;
+    if (remaining.length > 0) {
+      throw translationUnavailable("translated document invalid");
+    }
+    bytes = new TextEncoder().encode(JSON.stringify(edited)) as Uint8Array<ArrayBuffer>;
+    if (bytes.length > c.var.config.maxTranscriptBytes) {
+      throw new AppError(
+        "payload_too_large",
+        `Transcript exceeds ${c.var.config.maxTranscriptBytes} bytes.`,
+      );
+    }
   }
   const missing = untranslatedSegments(edited, EDIT_TRANSLATION_LANGUAGE);
   if (missing.length > 0) {
@@ -166,14 +263,23 @@ editingRoutes.put("/lessons/:id/transcript/edit", async (c) => {
   }
   const sha256 = await sha256Hex(bytes);
   const previous = lesson.edited_sha256;
+  const respond = (row: LessonRow) => {
+    const body: EditResult = {
+      lesson: toLesson(row),
+      transcript: edited,
+      translated: plan.sentences.length,
+    };
+    c.header("ETag", `"${body.lesson.transcript.sha256}"`);
+    return c.json(body);
+  };
   if (sha256 === servedTranscript(lesson).sha256) {
-    return c.json(toLesson(lesson));
+    return respond(lesson);
   }
   if (sha256 === lesson.transcript_sha256) {
     // Identical to the uploaded transcript: same as restoring it.
     if (!(await swap(c, lesson.id, base, null))) throw stale();
     await discard(c, lesson.id, previous);
-    return c.json(toLesson((await findLesson(c.env.DB, lesson.id)) as LessonRow));
+    return respond((await findLesson(c.env.DB, lesson.id)) as LessonRow);
   }
   const { bytes: stored } = await storedBytes(c.env.DB);
   if (stored - (lesson.edited_size ?? 0) + bytes.length > c.var.config.maxStorageBytes) {
@@ -189,9 +295,7 @@ editingRoutes.put("/lessons/:id/transcript/edit", async (c) => {
     throw stale();
   }
   await discard(c, lesson.id, previous);
-  const updated = (await findLesson(c.env.DB, lesson.id)) as LessonRow;
-  c.header("ETag", `"${sha256}"`);
-  return c.json(toLesson(updated));
+  return respond((await findLesson(c.env.DB, lesson.id)) as LessonRow);
 });
 
 editingRoutes.delete("/lessons/:id/transcript/edit", async (c) => {
@@ -204,4 +308,23 @@ editingRoutes.delete("/lessons/:id/transcript/edit", async (c) => {
   const updated = (await findLesson(c.env.DB, lesson.id)) as LessonRow;
   c.header("ETag", `"${updated.transcript_sha256}"`);
   return c.json(toLesson(updated));
+});
+
+/** A fixed, invented sentence: release checks translate it to prove the model works. */
+export const TRANSLATION_CHECK_DANISH = "Jeg drikker kaffe hver morgen.";
+
+/**
+ * Translates the fixed check sentence with the real translator (owner and monitor only; it
+ * counts towards the daily allowance). Used by the release check, not by the scheduled monitor.
+ */
+editingRoutes.get("/translation/check", async (c) => {
+  allow(c, "owner", "monitor");
+  const started = Date.now();
+  const [english] = await translateWithinLimit(c, [TRANSLATION_CHECK_DANISH]);
+  return c.json({
+    model: c.var.config.fakeTranslation ? "local stand-in" : TRANSLATION_MODEL,
+    danish: TRANSLATION_CHECK_DANISH,
+    english,
+    duration_ms: Date.now() - started,
+  });
 });

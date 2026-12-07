@@ -14,6 +14,15 @@ export interface Env {
   MAX_AUDIO_BYTES: string;
   MAX_TRANSCRIPT_BYTES: string;
   MAX_STORAGE_BYTES: string;
+  /** Daily limit of Danish characters sent for automatic translation (Workers AI). */
+  MAX_TRANSLATION_CHARACTERS_PER_DAY: string;
+  /** Workers AI: translates corrected sentences. Absent locally. */
+  AI?: Ai;
+  /**
+   * Local development only: a stand-in translator instead of Workers AI. Passed with
+   * `wrangler dev --var`; any other environment with this variable set refuses to serve.
+   */
+  DEV_FAKE_TRANSLATION?: string;
   /**
    * Local development only: authenticates every request as this owner without Access.
    * Never defined in wrangler.jsonc; passed with `wrangler dev --var`. Any other environment
@@ -33,6 +42,9 @@ export interface Config {
   maxAudioBytes: number;
   maxTranscriptBytes: number;
   maxStorageBytes: number;
+  maxTranslationCharactersPerDay: number;
+  /** Local development: use the stand-in translator. */
+  fakeTranslation: boolean;
   /** Local development authentication identity (lowercased), or null. */
   devAuthEmail: string | null;
 }
@@ -73,6 +85,16 @@ function positive(value: string | undefined, name: string): number {
   return number;
 }
 
+/** The stand-in translator switch. Fails closed outside the local environment. */
+function fakeTranslation(env: Env): boolean {
+  const value = (env.DEV_FAKE_TRANSLATION ?? "").trim();
+  if (value === "") return false;
+  if (env.ENVIRONMENT !== LOCAL_ENVIRONMENT) {
+    throw new Error("DEV_FAKE_TRANSLATION is only allowed in the local environment");
+  }
+  return true;
+}
+
 /** Reads and validates the configuration. Fails closed: an incomplete setup serves nothing. */
 export function readConfig(env: Env): Config {
   try {
@@ -98,6 +120,11 @@ export function readConfig(env: Env): Config {
       maxAudioBytes: positive(env.MAX_AUDIO_BYTES, "MAX_AUDIO_BYTES"),
       maxTranscriptBytes: positive(env.MAX_TRANSCRIPT_BYTES, "MAX_TRANSCRIPT_BYTES"),
       maxStorageBytes: positive(env.MAX_STORAGE_BYTES, "MAX_STORAGE_BYTES"),
+      maxTranslationCharactersPerDay: positive(
+        env.MAX_TRANSLATION_CHARACTERS_PER_DAY,
+        "MAX_TRANSLATION_CHARACTERS_PER_DAY",
+      ),
+      fakeTranslation: fakeTranslation(env),
       devAuthEmail: devAuthEmail(env),
     };
   } catch (error) {

@@ -56,6 +56,17 @@ function site(breaks = "") {
     if (pathname === "/api/v1/health") return json(200, { status: "ok", environment: "dev" });
     if (pathname === "/api/v1/me") return json(200, { role });
     if (pathname === "/api/v1/usage") return role === "monitor" ? json(200, {}) : forbidden();
+    if (pathname === "/api/v1/translation/check" && role === "monitor") {
+      if (breaks === "translation") {
+        return json(503, { error: { code: "translation_unavailable" } });
+      }
+      return json(200, {
+        model: "@cf/meta/m2m100-1.2b",
+        danish: "Jeg drikker kaffe hver morgen.",
+        english: "I drink coffee every morning.",
+        duration_ms: 420,
+      });
+    }
     if (pathname === `/api/v1/lessons/${LESSON}` && method === "GET" && role === "uploader") {
       return json(200, { status: "ready" });
     }
@@ -100,6 +111,14 @@ test("fails when anonymous requests or the uploader can read private data", asyn
   const uploaderReads = (await run("uploader-reads")).filter((r) => r.state === "FAIL");
   assert.equal(uploaderReads.length, 1);
   assert.match(uploaderReads[0].message, /uploader refused GET \/api\/v1\/vocabulary/);
+});
+
+test("fails when Danish→English translation does not work", async () => {
+  const failed = (await run("translation")).filter((r) => r.state === "FAIL");
+  assert.deepEqual(
+    failed.map((r) => r.message),
+    ["Danish→English translation works (HTTP 503, translation_unavailable)"],
+  );
 });
 
 test("refuses plain HTTP", async () => {

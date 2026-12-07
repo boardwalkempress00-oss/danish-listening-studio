@@ -24,8 +24,14 @@ export function tokenize(text: string): string[] {
   return text.split(/\s+/u).filter((token) => token.length > 0);
 }
 
-/** Whitespace-normalized comparison of a sentence's text and its words. */
+/**
+ * Whitespace-normalized comparison of a sentence's text and its words. A sentence without
+ * speech (music or noise markers) has no words.
+ */
 export function textMatchesWords(segment: Pick<TranscriptSegment, "text" | "words">): boolean {
+  if (segment.words.length === 0) {
+    return !containsSpeechText(segment.text);
+  }
   return (
     tokenize(segment.text).join(" ") ===
     tokenize(segment.words.map((word) => word.text).join(" ")).join(" ")
@@ -262,11 +268,87 @@ export function segmentChanged(original: TranscriptSegment, edited: TranscriptSe
   );
 }
 
+/** A sentence's Danish text, with whitespace normalized for comparison and translation. */
+export function danishOf(segment: TranscriptSegment): string {
+  return tokenize(segment.text).join(" ");
+}
+
+function englishOf(segment: TranscriptSegment): string {
+  return segment.translations[EDIT_TRANSLATION_LANGUAGE]?.text ?? "";
+}
+
+export interface RetranslationPlan {
+  /** The correction, with English settled wherever no machine translation is needed. */
+  document: Transcript;
+  /** Sentences (indexes) whose English must be translated from their corrected Danish. */
+  sentences: number[];
+}
+
+/**
+ * Which corrected sentences need new English, so a save never keeps English that describes
+ * Danish that is no longer there.
+ *
+ * A sentence needs it when its Danish differs from `base` (the version the edit started from)
+ * while its English is still `base`'s: only the Danish was corrected. English the owner wrote
+ * is kept. When the Danish is back to the uploaded `original`, its original English is used
+ * instead of a new translation; when no speech is left, the English is removed.
+ */
+export function planRetranslation(
+  original: Transcript,
+  base: Transcript,
+  edited: Transcript,
+): RetranslationPlan {
+  const sentences: number[] = [];
+  if (
+    original.segments.length !== edited.segments.length ||
+    base.segments.length !== edited.segments.length
+  ) {
+    return { document: edited, sentences };
+  }
+  const segments = edited.segments.map((segment, index) => {
+    const before = base.segments[index] as TranscriptSegment;
+    const danish = danishOf(segment);
+    if (danish === danishOf(before) || englishOf(segment) !== englishOf(before)) {
+      return segment;
+    }
+    if (!containsSpeechText(danish)) {
+      return withEnglishText(segment, "");
+    }
+    const uploaded = original.segments[index] as TranscriptSegment;
+    if (danish === danishOf(uploaded) && englishOf(uploaded) !== "") {
+      return withEnglishText(segment, englishOf(uploaded));
+    }
+    sentences.push(index);
+    return segment;
+  });
+  const settled = segments.some((segment, index) => segment !== edited.segments[index]);
+  return { document: settled ? { ...edited, segments } : edited, sentences };
+}
+
+/** `document` with new English for the given sentences. */
+export function withTranslations(
+  document: Transcript,
+  english: ReadonlyMap<number, string>,
+): Transcript {
+  return {
+    ...document,
+    segments: document.segments.map((segment, index) => {
+      const text = english.get(index);
+      return text === undefined ? segment : withEnglishText(segment, text);
+    }),
+  };
+}
+
 /**
  * Problems with `edited` as a correction of `original` (empty when acceptable). Assumes both
  * already pass `validateTranscript`; this adds the editing rules from the module comment.
+ * Sentences in `pendingEnglish` are about to be translated, so their English may still be empty.
  */
-export function editProblems(original: Transcript, edited: Transcript): string[] {
+export function editProblems(
+  original: Transcript,
+  edited: Transcript,
+  pendingEnglish: ReadonlySet<number> = new Set(),
+): string[] {
   const problems: string[] = [];
   for (const key of ["schema_version", "transcript_id", "language", "duration_ms"] as const) {
     if (original[key] !== edited[key]) problems.push(`${key} must not change`);
@@ -301,6 +383,7 @@ export function editProblems(original: Transcript, edited: Transcript): string[]
       problems.push(`${where}: a word contains a space`);
     }
     if (
+      !pendingEnglish.has(index) &&
       containsSpeechText(segment.text) &&
       (segment.translations[EDIT_TRANSLATION_LANGUAGE]?.text.trim() ?? "") === ""
     ) {

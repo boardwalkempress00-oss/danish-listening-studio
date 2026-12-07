@@ -30,6 +30,7 @@ const PRIVATE_PATHS = [
   "/api/v1/podcasts",
   "/api/v1/progress",
   "/api/v1/vocabulary",
+  "/api/v1/translation/check",
 ];
 
 export async function liveCheck({
@@ -126,6 +127,20 @@ export async function liveCheck({
     const response = await request(path, { auth: monitor });
     record(response.status === 403, `monitor refused GET ${path} (HTTP ${response.status})`);
   }
+  // Real machine translation (Workers AI) of a fixed, invented Danish sentence: the same code
+  // path that translates corrected sentences when the owner saves.
+  const translation = await request("/api/v1/translation/check", { auth: monitor });
+  const translated = translation.status === 200 ? await translation.json() : {};
+  record(
+    translation.status === 200 &&
+      /coffee/i.test(translated.english ?? "") &&
+      /morning/i.test(translated.english ?? ""),
+    `Danish→English translation works (HTTP ${translation.status}${
+      translation.status === 200
+        ? `, ${translated.model}: "${translated.danish}" → "${translated.english}", ${translated.duration_ms} ms`
+        : `, ${await code(translation)}`
+    })`,
+  );
   const monitorWrite = await request(lessonPath, {
     auth: monitor,
     method: "PUT",
@@ -162,6 +177,7 @@ export async function liveCheck({
     "/api/v1/podcasts",
     "/api/v1/progress",
     "/api/v1/vocabulary",
+    "/api/v1/translation/check",
     `${lessonPath}/audio`,
     `${lessonPath}/transcript`,
   ]) {

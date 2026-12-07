@@ -1,5 +1,13 @@
 import { readFileSync } from "node:fs";
-import type { Lesson, Me, Transcript, VocabularyEntry } from "@dls/shared";
+import {
+  danishOf,
+  type Lesson,
+  type Me,
+  planRetranslation,
+  type Transcript,
+  type VocabularyEntry,
+  withTranslations,
+} from "@dls/shared";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
@@ -425,16 +433,25 @@ describe("transcript editor", () => {
     const api = fakeApi({
       transcriptResponse: async () =>
         Response.json(transcript(), { headers: { ETag: `"${"b".repeat(64)}"` } }),
+      // Like the API: sentences with only their Danish corrected get machine English.
       saveTranscript: async (id: string, doc: Transcript, base: string) => {
         saves.push({ id, doc, base });
-        return lesson({
-          transcript: {
-            ...lesson().transcript,
-            sha256: "c".repeat(64),
-            edited: true,
-            edited_at: "t",
-          },
-        });
+        const plan = planRetranslation(transcript(), transcript(), doc);
+        const english = new Map(
+          plan.sentences.map((i) => [i, `EN: ${danishOf(plan.document.segments[i]!)}`]),
+        );
+        return {
+          lesson: lesson({
+            transcript: {
+              ...lesson().transcript,
+              sha256: "c".repeat(64),
+              edited: true,
+              edited_at: "t",
+            },
+          }),
+          transcript: withTranslations(plan.document, english),
+          translated: plan.sentences.length,
+        };
       },
       restoreTranscript: async (_id: string, base: string) => {
         restores.push(base);
@@ -466,8 +483,16 @@ describe("transcript editor", () => {
     expect((screen.getByLabelText("Danish sentence") as HTMLTextAreaElement).value).toBe(
       "Jeg spiste i dag.",
     );
+    // The old English no longer fits: it is marked and translated again on Save.
+    expect(screen.getByText(/It will be translated again from your corrected Danish/)).toBeTruthy();
+    expect(screen.getByLabelText("English translation").className).toContain("stale");
     fireEvent.click(screen.getByRole("button", { name: /Save/ }));
-    expect(await screen.findByText("Transcript saved.")).toBeTruthy();
+    expect(
+      await screen.findByText("Transcript saved. English translated for 1 sentence."),
+    ).toBeTruthy();
+    // The saved version, with its new English, is what the player shows.
+    expect(screen.getByText("EN: Jeg spiste i dag.")).toBeTruthy();
+    expect(screen.queryByText("I am eating today.")).toBeNull();
 
     const [save] = saves;
     expect(save?.base).toBe("b".repeat(64));
@@ -504,8 +529,12 @@ describe("transcript editor", () => {
     fireEvent.change(screen.getByLabelText("Danish sentence"), {
       target: { value: "Jeg spi ser idag." },
     });
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByText("English will be translated on Save")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Save/ }));
-    await screen.findByText("Transcript saved.");
+    // Sentence 2's English was written by hand and is kept; sentence 1 is translated.
+    await screen.findByText("Transcript saved. English translated for 1 sentence.");
+    expect(screen.getByText("It is really good.")).toBeTruthy();
     const doc = saves[0]?.doc as Transcript;
     expect(doc.segments[1]?.text).toBe("Det er rigtig godt.");
     expect(doc.segments[1]?.translations.en?.text).toBe("It is really good.");
@@ -532,7 +561,7 @@ describe("transcript editor", () => {
     fireEvent.change(input, { target: { value: " " } });
     fireEvent.blur(input);
     fireEvent.click(screen.getByRole("button", { name: /Save/ }));
-    await screen.findByText("Transcript saved.");
+    await screen.findByText(/^Transcript saved\./);
     expect(saves[0]?.doc.segments[2]?.words.map((w) => [w.text, w.start_ms])).toEqual([
       ["igen.", 10_700],
     ]);
@@ -622,6 +651,28 @@ describe("transcript editor", () => {
     expect(await screen.findByText(/changed on another device or tab/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Load the latest version" })).toBeTruthy();
     expect(screen.getByText("1 sentence changed")).toBeTruthy();
+  });
+
+  it("saves nothing and keeps the draft when automatic translation fails", async () => {
+    const message =
+      "The English translation could not be updated, so nothing was saved. Your corrections are kept: try again, or write the English yourself.";
+    const { api } = editingApi({
+      saveTranscript: async () => {
+        throw new ApiError(503, "translation_unavailable", message);
+      },
+    } as Partial<Api>);
+    await openEditor(api);
+    fireEvent.click(sentence(1));
+    fireEvent.change(screen.getByLabelText("Danish sentence"), {
+      target: { value: "Jeg spiste i dag." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(screen.getByText("1 sentence changed")).toBeTruthy();
+    expect(screen.queryByText(/Transcript saved/)).toBeNull();
+    expect((screen.getByLabelText("Danish sentence") as HTMLTextAreaElement).value).toBe(
+      "Jeg spiste i dag.",
+    );
   });
 
   it("keeps the draft when saving fails offline", async () => {

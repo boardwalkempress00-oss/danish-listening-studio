@@ -40,7 +40,8 @@
     "MONITOR_CLIENT_IDS": "monitor.access",
     "MAX_AUDIO_BYTES": "99614720",
     "MAX_TRANSCRIPT_BYTES": "5242880",
-    "MAX_STORAGE_BYTES": "1073741824"
+    "MAX_STORAGE_BYTES": "1073741824",
+    "MAX_TRANSLATION_CHARACTERS_PER_DAY": "100000"
   },
   "env": {
     "dev": {
@@ -57,6 +58,7 @@
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "dls-dev-media" }],
+      "ai": { "binding": "AI" },
       "vars": {
         "ENVIRONMENT": "dev",
         "APP_VERSION": "0.1.0",
@@ -67,7 +69,8 @@
         "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
-        "MAX_STORAGE_BYTES": "262144000"
+        "MAX_STORAGE_BYTES": "262144000",
+        "MAX_TRANSLATION_CHARACTERS_PER_DAY": "20000"
       }
     },
     "test": {
@@ -84,6 +87,7 @@
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "dls-test-media" }],
+      "ai": { "binding": "AI" },
       "vars": {
         "ENVIRONMENT": "test",
         "APP_VERSION": "0.1.0",
@@ -94,7 +98,8 @@
         "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
-        "MAX_STORAGE_BYTES": "262144000"
+        "MAX_STORAGE_BYTES": "262144000",
+        "MAX_TRANSLATION_CHARACTERS_PER_DAY": "20000"
       }
     },
     "prod": {
@@ -111,6 +116,7 @@
         }
       ],
       "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "dls-prod-media" }],
+      "ai": { "binding": "AI" },
       "vars": {
         "ENVIRONMENT": "prod",
         "APP_VERSION": "0.1.0",
@@ -121,7 +127,8 @@
         "MONITOR_CLIENT_IDS": "REPLACE-with-terraform-output-monitor_service_token_client_id",
         "MAX_AUDIO_BYTES": "99614720",
         "MAX_TRANSCRIPT_BYTES": "5242880",
-        "MAX_STORAGE_BYTES": "2147483648"
+        "MAX_STORAGE_BYTES": "2147483648",
+        "MAX_TRANSLATION_CHARACTERS_PER_DAY": "100000"
       }
     }
   }

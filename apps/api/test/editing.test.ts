@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import {
+  type EditResult,
   type Lesson,
   sha256Hex,
   type Transcript,
@@ -73,7 +74,9 @@ describe("transcript corrections", () => {
     const edit = corrected(doc);
     const response = await save(f.id, edit, etag);
     expect(response.status).toBe(200);
-    const lesson = (await response.json()) as Lesson;
+    const result = (await response.json()) as EditResult;
+    const lesson = result.lesson;
+    expect(result).toMatchObject({ transcript: edit, translated: 0 });
     const bytes = new TextEncoder().encode(JSON.stringify(edit)) as Uint8Array<ArrayBuffer>;
     expect(lesson.transcript).toMatchObject({
       edited: true,
@@ -107,7 +110,7 @@ describe("transcript corrections", () => {
 
   it("restores the AI transcript after a correction and deletes the corrected copy", async () => {
     const { f, doc, etag } = await published();
-    const saved = (await (await save(f.id, corrected(doc), etag)).json()) as Lesson;
+    const saved = ((await (await save(f.id, corrected(doc), etag)).json()) as EditResult).lesson;
     expect((await restore(f.id, etag)).status).toBe(412);
     const restored = await restore(f.id, `"${saved.transcript.sha256}"`);
     expect(restored.status).toBe(200);
@@ -127,9 +130,9 @@ describe("transcript corrections", () => {
 
   it("treats saving the original text again as restoring it", async () => {
     const { f, doc, etag } = await published();
-    const saved = (await (await save(f.id, corrected(doc), etag)).json()) as Lesson;
+    const saved = ((await (await save(f.id, corrected(doc), etag)).json()) as EditResult).lesson;
     const back = await save(f.id, doc, `"${saved.transcript.sha256}"`);
-    expect(((await back.json()) as Lesson).transcript.edited).toBe(false);
+    expect(((await back.json()) as EditResult).lesson.transcript.edited).toBe(false);
     expect(await objects(f.id)).toHaveLength(2);
   });
 
@@ -216,16 +219,17 @@ describe("transcript corrections", () => {
     expect(await objects(f.id)).toHaveLength(2);
   });
 
-  it("requires an English translation for Danish speech", async () => {
+  it("does not save new Danish speech when it cannot be translated", async () => {
     const { f, doc, etag } = await published();
     const edit = structuredClone(doc);
-    // The music segment gets words but no translation.
+    // The music segment gets words but no translation, and no translator is available.
     edit.segments[1] = withDanishText(edit.segments[1]!, "Hm ja");
     delete edit.segments[1]!.translations.en;
     const response = await save(f.id, edit, etag);
-    expect(response.status).toBe(422);
-    const body = (await response.json()) as { error: { details: string[] } };
-    expect(body.error.details).toContain("sentence 2: the English translation is empty");
+    expect(response.status).toBe(503);
+    expect(await errorCode(response)).toBe("translation_unavailable");
+    expect((await served(f.id)).etag).toBe(etag);
+    expect(await objects(f.id)).toHaveLength(2);
   });
 
   it("only edits ready lessons", async () => {
@@ -239,7 +243,7 @@ describe("transcript corrections", () => {
 
   it("keeps corrections through upload retries", async () => {
     const { f, doc, etag } = await published();
-    const saved = (await (await save(f.id, corrected(doc), etag)).json()) as Lesson;
+    const saved = ((await (await save(f.id, corrected(doc), etag)).json()) as EditResult).lesson;
     const retry = await register(f);
     expect(retry.status).toBe(200);
     expect(await retry.json()).toMatchObject({ status: "ready", transcript: { edited: true } });
@@ -302,5 +306,161 @@ describe("transcript corrections", () => {
     });
     expect(deleted.status).toBe(204);
     expect(await objects(f.id)).toEqual([]);
+  });
+});
+
+/** A stand-in Workers AI binding recording what it was asked. */
+function fakeAi(reply: (text: string) => unknown = (text) => ({ translated_text: `EN(${text})` })) {
+  const calls: {
+    model: string;
+    input: { text: string; source_lang: string; target_lang: string };
+  }[] = [];
+  const ai = {
+    run: async (
+      model: string,
+      input: { text: string; source_lang: string; target_lang: string },
+    ) => {
+      calls.push({ model, input });
+      const output = reply(input.text);
+      if (output instanceof Error) throw output;
+      return output;
+    },
+  };
+  return { ai, calls };
+}
+
+/** The first sentence with only its Danish corrected (its English left as it was). */
+function danishOnly(doc: Transcript, danish = "Hej og velkomne."): Transcript {
+  const copy = structuredClone(doc);
+  copy.segments[0] = withDanishText(copy.segments[0]!, danish);
+  return copy;
+}
+
+describe("automatic English for corrected Danish", () => {
+  it("translates sentences whose Danish changed and saves both languages together", async () => {
+    const { f, doc, etag } = await published();
+    const { ai, calls } = fakeAi();
+    const response = await save(f.id, danishOnly(doc), etag, { env: { AI: ai } });
+    expect(response.status).toBe(200);
+    const result = (await response.json()) as EditResult;
+    expect(calls).toEqual([
+      {
+        model: "@cf/meta/m2m100-1.2b",
+        input: { text: "Hej og velkomne.", source_lang: "da", target_lang: "en" },
+      },
+    ]);
+    expect(result.translated).toBe(1);
+    const now = await served(f.id);
+    expect(now.etag).toBe(`"${result.lesson.transcript.sha256}"`);
+    expect(now.doc).toEqual(result.transcript);
+    expect(now.doc.segments[0]!.text).toBe("Hej og velkomne.");
+    expect(now.doc.segments[0]!.translations.en?.text).toBe("EN(Hej og velkomne.)");
+    // Unchanged sentences keep their translations; timestamps are those of the Danish edit.
+    expect(now.doc.segments.slice(1)).toEqual(doc.segments.slice(1));
+    expect(now.doc.segments[0]!.words).toEqual(danishOnly(doc).segments[0]!.words);
+  });
+
+  it("keeps English the owner wrote and calls no translator", async () => {
+    const { f, doc, etag } = await published();
+    const { ai, calls } = fakeAi();
+    expect((await save(f.id, corrected(doc), etag, { env: { AI: ai } })).status).toBe(200);
+    expect(calls).toEqual([]);
+  });
+
+  it("uses the uploaded English again when the Danish is changed back", async () => {
+    const { f, doc, etag } = await published();
+    const { ai, calls } = fakeAi();
+    const first = (await (
+      await save(f.id, danishOnly(doc), etag, { env: { AI: ai } })
+    ).json()) as EditResult;
+    const back = structuredClone(first.transcript);
+    back.segments[0] = withDanishText(back.segments[0]!, doc.segments[0]!.text);
+    const response = await save(f.id, back, `"${first.lesson.transcript.sha256}"`, {
+      env: { AI: ai },
+    });
+    const result = (await response.json()) as EditResult;
+    expect(calls).toHaveLength(1);
+    expect(result.transcript.segments[0]!.translations).toEqual(doc.segments[0]!.translations);
+  });
+
+  it.each([
+    ["the model fails", () => new Error("model overloaded")],
+    ["the model returns nothing", () => ({ translated_text: "  " })],
+    ["the model returns no text", () => ({ request_id: "queued" })],
+    [
+      "the model output runs away",
+      (text: string) => ({ translated_text: "x".repeat(text.length * 5 + 201) }),
+    ],
+  ])("saves nothing when %s", async (_, reply) => {
+    const { f, doc, etag } = await published();
+    const response = await save(f.id, danishOnly(doc), etag, { env: { AI: fakeAi(reply).ai } });
+    expect(response.status).toBe(503);
+    expect(await errorCode(response)).toBe("translation_unavailable");
+    expect((await served(f.id)).etag).toBe(etag);
+    expect(await objects(f.id)).toHaveLength(2);
+  });
+
+  it("refuses translation beyond the daily allowance, without saving", async () => {
+    const { f, doc, etag } = await published();
+    const { ai, calls } = fakeAi();
+    // Tests share the database: the allowance is what earlier tests used today plus one sentence.
+    const used =
+      (await env.DB.prepare("SELECT characters FROM translation_usage WHERE day = ?")
+        .bind(new Date().toISOString().slice(0, 10))
+        .first<number>("characters")) ?? 0;
+    const limit = {
+      MAX_TRANSLATION_CHARACTERS_PER_DAY: String(used + "Hej og velkomne.".length),
+    };
+    const late = await save(f.id, danishOnly(doc, "Hej og velkomne allesammen."), etag, {
+      env: { AI: ai, ...limit },
+    });
+    expect(late.status).toBe(429);
+    expect(await errorCode(late)).toBe("translation_limit_exceeded");
+    expect(calls).toEqual([]);
+    expect(await objects(f.id)).toHaveLength(2);
+    // Exactly the allowance is fine, once; the next translation the same day is refused.
+    expect((await save(f.id, danishOnly(doc), etag, { env: { AI: ai, ...limit } })).status).toBe(
+      200,
+    );
+    const next = await served(f.id);
+    const again = await save(f.id, danishOnly(next.doc, "Hej og velkommen igen."), next.etag, {
+      env: { AI: ai, ...limit },
+    });
+    expect(again.status).toBe(429);
+  });
+
+  it("keeps a concurrent save's protection while translating", async () => {
+    const { f, doc, etag } = await published();
+    const { ai } = fakeAi();
+    expect((await save(f.id, corrected(doc), etag)).status).toBe(200);
+    const late = await save(f.id, danishOnly(doc), etag, { env: { AI: ai } });
+    expect(late.status).toBe(412);
+  });
+
+  it("translates the release-check sentence for the owner and monitor only", async () => {
+    const { ai, calls } = fakeAi();
+    for (const as of ["owner", "monitor"] as const) {
+      const response = await call("/api/v1/translation/check", { as, env: { AI: ai } });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        model: "@cf/meta/m2m100-1.2b",
+        danish: "Jeg drikker kaffe hver morgen.",
+        english: "EN(Jeg drikker kaffe hver morgen.)",
+      });
+    }
+    expect(calls).toHaveLength(2);
+    for (const as of ["uploader", "stranger"] as const) {
+      expect((await call("/api/v1/translation/check", { as, env: { AI: ai } })).status).toBe(403);
+    }
+    expect((await call("/api/v1/translation/check")).status).toBe(503);
+  });
+
+  it("uses the local stand-in translator only in the local environment", async () => {
+    const local = await call("/api/v1/translation/check", { env: { DEV_FAKE_TRANSLATION: "1" } });
+    expect(await local.json()).toMatchObject({ english: "[EN] Jeg drikker kaffe hver morgen." });
+    const deployed = await call("/api/v1/translation/check", {
+      env: { DEV_FAKE_TRANSLATION: "1", ENVIRONMENT: "prod" },
+    });
+    expect(deployed.status).toBe(500);
   });
 });

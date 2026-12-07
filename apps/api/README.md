@@ -4,23 +4,27 @@ Cloudflare Worker (Hono, TypeScript) that owns all access to D1 and R2. Design: 
 
 ## Endpoints (`/api/v1`)
 
-| Method and path                                    | Role                     | Purpose                                                                    |
-| -------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------- |
-| `GET /health`                                      | owner, uploader, monitor | D1 and R2 probe; 503 if degraded                                           |
-| `GET /me`                                          | owner, uploader, monitor | Role, email (owner), `user_key`, environment, `dev_auth`                   |
-| `GET /usage`                                       | owner, monitor           | Stored bytes and quota                                                     |
-| `GET /lessons`, `GET /podcasts`                    | owner                    | Library of `ready` lessons                                                 |
-| `GET /lessons/:id`                                 | owner, uploader          | Lesson metadata and ingestion status                                       |
-| `PATCH /lessons/:id`                               | owner                    | Edit title and podcast                                                     |
-| `DELETE /lessons/:id`                              | owner                    | Deletes R2 objects and D1 rows; needs `X-Confirm-Delete: <id>`; repeatable |
-| `PUT /lessons/:id`                                 | owner, uploader          | Register a lesson (idempotent)                                             |
-| `PUT /lessons/:id/audio`                           | owner, uploader          | Upload audio; SHA-256 verified by R2                                       |
-| `PUT /lessons/:id/transcript`                      | owner, uploader          | Upload a bilingual transcript (contract v1, fully translated)              |
-| `POST /lessons/:id/complete`                       | owner, uploader          | Re-verify both objects, mark `ready`                                       |
-| `GET`/`HEAD /lessons/:id/audio`                    | owner                    | Audio with single-range `206`/`416`, ETag, `If-Range`                      |
-| `GET /lessons/:id/transcript`                      | owner                    | Bilingual transcript                                                       |
-| `GET /progress`, `GET`/`PUT /lessons/:id/progress` | owner                    | Playback progress, last write by client time wins                          |
-| `GET /vocabulary`, `PUT`/`DELETE /vocabulary/:id`  | owner                    | Vocabulary entries (client UUIDs) with optional sentence context           |
+| Method and path                                    | Role                     | Purpose                                                                         |
+| -------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------------- |
+| `GET /health`                                      | owner, uploader, monitor | D1 and R2 probe; 503 if degraded                                                |
+| `GET /me`                                          | owner, uploader, monitor | Role, email (owner), `user_key`, environment, `dev_auth`                        |
+| `GET /usage`                                       | owner, monitor           | Stored bytes and quota                                                          |
+| `GET /lessons`, `GET /podcasts`                    | owner                    | Library of `ready` lessons                                                      |
+| `GET /lessons/:id`                                 | owner, uploader          | Lesson metadata and ingestion status                                            |
+| `PATCH /lessons/:id`                               | owner                    | Edit title and podcast                                                          |
+| `DELETE /lessons/:id`                              | owner                    | Deletes R2 objects and D1 rows; needs `X-Confirm-Delete: <id>`; repeatable      |
+| `PUT /lessons/:id`                                 | owner, uploader          | Register a lesson (idempotent)                                                  |
+| `PUT /lessons/:id/audio`                           | owner, uploader          | Upload audio; SHA-256 verified by R2                                            |
+| `PUT /lessons/:id/transcript`                      | owner, uploader          | Upload a bilingual transcript (contract v1, fully translated)                   |
+| `POST /lessons/:id/complete`                       | owner, uploader          | Re-verify both objects, mark `ready`                                            |
+| `GET`/`HEAD /lessons/:id/audio`                    | owner                    | Audio with single-range `206`/`416`, ETag, `If-Range`                           |
+| `GET /lessons/:id/transcript`                      | owner                    | Bilingual transcript: the correction if any; `?version=original` for the AI one |
+| `PUT /lessons/:id/transcript/edit`                 | owner                    | Save a corrected transcript; needs `If-Match: "<sha256>"` (412 if stale)        |
+| `DELETE /lessons/:id/transcript/edit`              | owner                    | Restore the AI transcript; needs `If-Match`                                     |
+| `GET /progress`, `GET`/`PUT /lessons/:id/progress` | owner                    | Playback progress, last write by client time wins                               |
+| `GET /vocabulary`, `PUT`/`DELETE /vocabulary/:id`  | owner                    | Vocabulary entries (client UUIDs) with optional sentence context                |
+
+Transcript corrections ([ADR 0011](../../docs/architecture/adr/0011-transcript-corrections.md)) are stored next to the uploaded transcript, which is never modified; `lesson.transcript.sha256` names the served version and `transcript.edited` says whether it is a correction.
 
 Every request needs a valid Cloudflare Access JWT (`Cf-Access-Jwt-Assertion`); state-changing requests also need `X-DLS-Client`. Errors have the shape `{"error":{"code","message","request_id","details?"}}` with a stable `code` (see `src/errors.ts`). Logs are JSON lines without tokens or transcript text.
 

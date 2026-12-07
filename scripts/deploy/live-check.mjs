@@ -90,6 +90,14 @@ export async function liveCheck({
     BLOCKED.has(anonymousWrite.status),
     `anonymous PUT ${lessonPath} blocked (HTTP ${anonymousWrite.status})`,
   );
+  const anonymousEdit = await request(`${lessonPath}/transcript/edit`, {
+    method: "PUT",
+    body: "{}",
+  });
+  record(
+    BLOCKED.has(anonymousEdit.status),
+    `anonymous transcript edit blocked (HTTP ${anonymousEdit.status})`,
+  );
 
   // 2. Monitor token: health, usage and identity only.
   const health = await request("/api/v1/health", { auth: monitor });
@@ -128,6 +136,18 @@ export async function liveCheck({
     monitorWrite.status === 403,
     `monitor refused PUT ${lessonPath} (HTTP ${monitorWrite.status})`,
   );
+  for (const method of ["PUT", "DELETE"]) {
+    const response = await request(`${lessonPath}/transcript/edit`, {
+      auth: monitor,
+      method,
+      headers: { "Content-Type": "application/json", "If-Match": `"${"0".repeat(64)}"` },
+      body: method === "PUT" ? "{}" : undefined,
+    });
+    record(
+      response.status === 403,
+      `monitor refused ${method} transcript edit (HTTP ${response.status})`,
+    );
+  }
 
   // 3. Uploader token: ingestion only.
   const uploaderMe = await request("/api/v1/me", { auth: uploader });
@@ -147,6 +167,18 @@ export async function liveCheck({
   ]) {
     const response = await request(path, { auth: uploader });
     record(response.status === 403, `uploader refused GET ${path} (HTTP ${response.status})`);
+  }
+  for (const method of ["PUT", "DELETE"]) {
+    const response = await request(`${lessonPath}/transcript/edit`, {
+      auth: uploader,
+      method,
+      headers: { "Content-Type": "application/json", "If-Match": `"${"0".repeat(64)}"` },
+      body: method === "PUT" ? "{}" : undefined,
+    });
+    record(
+      response.status === 403,
+      `uploader refused ${method} transcript edit (HTTP ${response.status})`,
+    );
   }
   for (const method of ["DELETE", "PATCH"]) {
     const response = await request(lessonPath, {

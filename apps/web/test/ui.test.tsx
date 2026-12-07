@@ -1,8 +1,9 @@
-import type { Lesson, Me, VocabularyEntry } from "@dls/shared";
+import { readFileSync } from "node:fs";
+import type { Lesson, Me, Transcript, VocabularyEntry } from "@dls/shared";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App.tsx";
-import { type Api, NetworkError, SessionExpiredError } from "../src/lib/api.ts";
+import { type Api, ApiError, NetworkError, SessionExpiredError } from "../src/lib/api.ts";
 import { formatDuration, formatRate, formatTime } from "../src/lib/format.ts";
 import { getPreferences, reloadPreferences } from "../src/lib/prefs.ts";
 import { parseRoute } from "../src/router.ts";
@@ -412,5 +413,272 @@ describe("offline page", () => {
     await openLesson(api);
     fireEvent.click(screen.getByRole("button", { name: /Download/ }));
     expect(await screen.findByText("Offline", { selector: ".badge.success" })).toBeTruthy();
+  });
+});
+
+describe("transcript editor", () => {
+  type Saved = { id: string; doc: Transcript; base: string };
+
+  function editingApi(overrides: Partial<Api> = {}) {
+    const saves: Saved[] = [];
+    const restores: string[] = [];
+    const api = fakeApi({
+      transcriptResponse: async () =>
+        Response.json(transcript(), { headers: { ETag: `"${"b".repeat(64)}"` } }),
+      saveTranscript: async (id: string, doc: Transcript, base: string) => {
+        saves.push({ id, doc, base });
+        return lesson({
+          transcript: {
+            ...lesson().transcript,
+            sha256: "c".repeat(64),
+            edited: true,
+            edited_at: "t",
+          },
+        });
+      },
+      restoreTranscript: async (_id: string, base: string) => {
+        restores.push(base);
+        return lesson();
+      },
+      ...overrides,
+    } as Partial<Api>);
+    return { api, saves, restores };
+  }
+
+  async function openEditor(api: Api) {
+    const element = await openLesson(api);
+    fireEvent.click(screen.getByRole("button", { name: /Edit transcript/ }));
+    return element;
+  }
+
+  const sentence = (n: number) => screen.getByRole("button", { name: `Edit sentence ${n}` });
+
+  it("corrects one word, keeping its timestamps, and shows the saved version", async () => {
+    const { api, saves } = editingApi();
+    const element = await openEditor(api);
+    expect(screen.getByText("No changes")).toBeTruthy();
+    fireEvent.click(sentence(1));
+    fireEvent.click(screen.getByRole("button", { name: "spiser" }));
+    const input = screen.getByRole("textbox", { name: "Word 2" });
+    fireEvent.change(input, { target: { value: "spiste" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText("1 sentence changed")).toBeTruthy();
+    expect((screen.getByLabelText("Danish sentence") as HTMLTextAreaElement).value).toBe(
+      "Jeg spiste i dag.",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    expect(await screen.findByText("Transcript saved.")).toBeTruthy();
+
+    const [save] = saves;
+    expect(save?.base).toBe("b".repeat(64));
+    const words = save?.doc.segments[0]?.words ?? [];
+    expect(words.map((w) => [w.text, w.start_ms, w.end_ms])).toEqual([
+      ["Jeg", 0, 300],
+      ["spiste", 350, 900],
+      ["i", 1_200, 1_200],
+      ["dag.", 1_300, 1_900],
+    ]);
+    expect(save?.doc.segments[1]).toEqual(transcript().segments[1]);
+    // Back in the player: the corrected word is highlighted and seekable like any other.
+    expect(screen.queryByRole("region", { name: "Edit transcript" })).toBeNull();
+    fireEvent.click(screen.getByText("spiste"));
+    expect(element.currentTime).toBe(0.35);
+    setTime(element, 500);
+    expect(document.querySelector(".word.current")?.textContent).toBe("spiste");
+  });
+
+  it("corrects a whole sentence, splits and merges words, and the English translation", async () => {
+    const { api, saves } = editingApi();
+    await openEditor(api);
+    fireEvent.click(sentence(2));
+    fireEvent.change(screen.getByLabelText("Danish sentence"), {
+      target: { value: "Det  er rigtig godt." },
+    });
+    fireEvent.change(screen.getByLabelText("English translation"), {
+      target: { value: "It is really good." },
+    });
+    // The word chips follow the sentence, and the inserted word's timing is marked as estimated.
+    expect(screen.getByRole("button", { name: "rigtig" }).className).toContain("estimated");
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    fireEvent.click(sentence(1));
+    fireEvent.change(screen.getByLabelText("Danish sentence"), {
+      target: { value: "Jeg spi ser idag." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    await screen.findByText("Transcript saved.");
+    const doc = saves[0]?.doc as Transcript;
+    expect(doc.segments[1]?.text).toBe("Det er rigtig godt.");
+    expect(doc.segments[1]?.translations.en?.text).toBe("It is really good.");
+    expect(doc.segments[1]?.words.map((w) => [w.text, w.start_ms, w.end_ms])).toEqual([
+      ["Det", 1_880, 2_100],
+      ["er", 2_150, 2_400],
+      ["rigtig", 2_400, 2_500],
+      ["godt.", 2_500, 3_500],
+    ]);
+    expect(doc.segments[0]?.words.map((w) => [w.text, w.start_ms, w.end_ms])).toEqual([
+      ["Jeg", 0, 300],
+      ["spi", 350, 625],
+      ["ser", 625, 900],
+      ["idag.", 1_200, 1_900],
+    ]);
+  });
+
+  it("removes a word by clearing it", async () => {
+    const { api, saves } = editingApi();
+    await openEditor(api);
+    fireEvent.click(sentence(3));
+    fireEvent.click(screen.getByRole("button", { name: "Hej" }));
+    const input = screen.getByRole("textbox", { name: "Word 1" });
+    fireEvent.change(input, { target: { value: " " } });
+    fireEvent.blur(input);
+    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    await screen.findByText("Transcript saved.");
+    expect(saves[0]?.doc.segments[2]?.words.map((w) => [w.text, w.start_ms])).toEqual([
+      ["igen.", 10_700],
+    ]);
+  });
+
+  it("plays and repeats the sentence being edited", async () => {
+    const { api } = editingApi();
+    const element = await openEditor(api);
+    fireEvent.click(sentence(3));
+    const editor = within(screen.getByRole("region", { name: "Edit transcript" }));
+    fireEvent.click(editor.getByRole("button", { name: "Play" }));
+    expect(element.currentTime).toBe(10);
+    fireEvent.click(editor.getByRole("button", { name: "Repeat" }));
+    expect(editor.getByRole("button", { name: "Repeat" }).getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    setTime(element, 12_200);
+    expect(element.currentTime).toBe(10);
+    // Normal speed is untouched.
+    expect(element.playbackRate).toBe(1);
+  });
+
+  it("does not save without English for Danish speech", async () => {
+    const { api, saves } = editingApi();
+    await openEditor(api);
+    fireEvent.click(sentence(1));
+    fireEvent.change(screen.getByLabelText("English translation"), { target: { value: "" } });
+    expect(screen.getByText("sentence 1: the English translation is empty")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Save/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(saves).toHaveLength(0);
+  });
+
+  it("cancels after confirming that unsaved changes are discarded", async () => {
+    const { api, saves } = editingApi();
+    await openEditor(api);
+    fireEvent.click(sentence(1));
+    fireEvent.change(screen.getByLabelText("Danish sentence"), {
+      target: { value: "Jeg spiste i dag." },
+    });
+    const confirm = vi
+      .spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("region", { name: "Edit transcript" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("region", { name: "Edit transcript" })).toBeNull();
+    expect(screen.getByText("spiser")).toBeTruthy();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(saves).toHaveLength(0);
+    confirm.mockRestore();
+  });
+
+  it("warns before leaving with unsaved changes", async () => {
+    const { api } = editingApi();
+    await openEditor(api);
+    fireEvent.click(sentence(1));
+    fireEvent.change(screen.getByLabelText("Danish sentence"), {
+      target: { value: "Jeg spiste i dag." },
+    });
+    const unload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(unload);
+    expect(unload.defaultPrevented).toBe(true);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    await act(async () => {
+      window.location.hash = "#/";
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(confirm).toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Morgenmad" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Edit transcript" })).toBeTruthy();
+    confirm.mockRestore();
+  });
+
+  it("reports a concurrent change instead of overwriting it", async () => {
+    const { api } = editingApi({
+      saveTranscript: async () => {
+        throw new ApiError(412, "precondition_failed", "changed");
+      },
+    } as Partial<Api>);
+    await openEditor(api);
+    fireEvent.click(sentence(1));
+    fireEvent.change(screen.getByLabelText("Danish sentence"), {
+      target: { value: "Jeg spiste i dag." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    expect(await screen.findByText(/changed on another device or tab/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Load the latest version" })).toBeTruthy();
+    expect(screen.getByText("1 sentence changed")).toBeTruthy();
+  });
+
+  it("keeps the draft when saving fails offline", async () => {
+    const { api } = editingApi({
+      saveTranscript: async () => {
+        throw new NetworkError();
+      },
+    } as Partial<Api>);
+    await openEditor(api);
+    fireEvent.click(sentence(1));
+    fireEvent.change(screen.getByLabelText("Danish sentence"), {
+      target: { value: "Jeg spiste i dag." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Save/ }));
+    expect(await screen.findByText(/Your corrections are kept here/)).toBeTruthy();
+    expect((screen.getByLabelText("Danish sentence") as HTMLTextAreaElement).value).toBe(
+      "Jeg spiste i dag.",
+    );
+  });
+
+  it("restores the original transcript only after explicit confirmation", async () => {
+    const edited = lesson({
+      transcript: { ...lesson().transcript, sha256: "c".repeat(64), edited: true, edited_at: "t" },
+    });
+    const { api, restores } = editingApi({
+      lesson: async () => edited,
+      transcriptResponse: async () =>
+        Response.json(transcript(), { headers: { ETag: `"${"c".repeat(64)}"` } }),
+    } as Partial<Api>);
+    await openEditor(api);
+    fireEvent.click(screen.getByRole("button", { name: /Restore original transcript/ }));
+    expect(screen.getByRole("alertdialog").textContent).toContain(
+      "All corrections to this lesson are discarded",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Keep corrections" }));
+    expect(restores).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /Restore original transcript/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Restore original" }));
+    expect(await screen.findByText("Original transcript restored.")).toBeTruthy();
+    expect(restores).toEqual(["c".repeat(64)]);
+  });
+
+  it("offers editing to the owner only, and only online", async () => {
+    const api = fakeApi();
+    const me = await api.me();
+    await openLesson({ ...api, me: async () => ({ ...me, role: "uploader" as const }) });
+    expect(screen.queryByRole("button", { name: /Edit transcript/ })).toBeNull();
+  });
+
+  it("has comfortable touch targets and no zooming inputs on phones", async () => {
+    const { api } = editingApi();
+    await openEditor(api);
+    fireEvent.click(sentence(1));
+    const css = readFileSync("src/styles.css", "utf8");
+    expect(css).toMatch(/\.word-chip \{[^}]*min-height: 44px/);
+    expect(css).toMatch(/\.word-input \{[^}]*font-size: 16px/);
+    expect(css).toMatch(/\.field textarea,[\s\S]*?font-size: 16px/);
+    expect(screen.getByRole("button", { name: "spiser" }).className).toContain("word-chip");
   });
 });

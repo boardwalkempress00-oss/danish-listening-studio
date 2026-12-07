@@ -6,6 +6,7 @@ import {
   audioKey,
   findLesson,
   type LessonRow,
+  lessonPrefix,
   now,
   type ProgressRow,
   toLesson,
@@ -120,7 +121,7 @@ lessonRoutes.patch("/lessons/:id", async (c) => {
 });
 
 /**
- * Deletes a lesson, its R2 objects and its progress. Vocabulary is kept (unlinked). Requires
+ * Deletes a lesson, its R2 objects (including corrected transcripts) and its progress. Vocabulary is kept (unlinked). Requires
  * X-Confirm-Delete: <lesson id>. Marked "deleting" first, so an interrupted deletion is
  * hidden from the library and is completed by repeating the request.
  */
@@ -140,7 +141,19 @@ lessonRoutes.delete("/lessons/:id", async (c) => {
   await c.env.DB.prepare("UPDATE lessons SET status = 'deleting', updated_at = ? WHERE id = ?")
     .bind(now(), id)
     .run();
-  await c.env.MEDIA.delete([audioKey(id), transcriptKey(id)]);
+  // Audio, the uploaded transcript and any corrected versions (also ones orphaned by an
+  // interrupted save) share the lesson's prefix.
+  const keys = new Set([audioKey(id), transcriptKey(id)]);
+  let cursor: string | undefined;
+  do {
+    const page = await c.env.MEDIA.list({
+      prefix: lessonPrefix(id),
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const object of page.objects) keys.add(object.key);
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor !== undefined);
+  await c.env.MEDIA.delete([...keys]);
   await c.env.DB.batch([
     c.env.DB.prepare(
       "UPDATE vocabulary SET lesson_id = NULL, segment_id = NULL WHERE lesson_id = ?",

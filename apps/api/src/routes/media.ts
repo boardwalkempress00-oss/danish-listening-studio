@@ -1,7 +1,13 @@
 import { Hono } from "hono";
 import { type AppContext, type AppEnv, allow } from "../app.ts";
 import { AppError, notFound } from "../errors.ts";
-import { audioKey, findLesson, type LessonRow, transcriptKey } from "../lessons.ts";
+import {
+  audioKey,
+  findLesson,
+  type LessonRow,
+  servedTranscript,
+  transcriptKey,
+} from "../lessons.ts";
 import { parseRange } from "../range.ts";
 import { lessonId } from "./lessons.ts";
 
@@ -77,22 +83,37 @@ async function serveAudio(c: AppContext, head: boolean): Promise<Response> {
 mediaRoutes.get("/lessons/:id/audio", (c) => serveAudio(c, false));
 mediaRoutes.on("HEAD", "/lessons/:id/audio", (c) => serveAudio(c, true));
 
+/**
+ * The transcript the app shows: the owner's corrected version if there is one, otherwise the
+ * uploaded one. `?version=original` always returns the uploaded (AI-generated) transcript. The
+ * ETag is the version's SHA-256, which `If-Match` names when the transcript is edited.
+ */
 mediaRoutes.get("/lessons/:id/transcript", async (c) => {
-  const lesson = await readyLesson(c);
-  const etag = `"${lesson.transcript_sha256}"`;
-  const headers = new Headers({
-    "Content-Type": "application/json; charset=utf-8",
-    ETag: etag,
-    "Cache-Control": "private, no-cache",
-  });
-  if (c.req.header("If-None-Match") === etag) {
-    return new Response(null, { status: 304, headers });
-  }
-  const object = await c.env.MEDIA.get(transcriptKey(lesson.id));
-  if (object === null) {
-    throw new AppError("internal_error", "The transcript object is missing.", {
-      cause: "r2 object missing",
+  let lesson = await readyLesson(c);
+  const original = c.req.query("version") === "original";
+  // A correction saved at this moment replaces the previous version's object: read again once.
+  for (let attempt = 0; ; attempt += 1) {
+    const served = original
+      ? { sha256: lesson.transcript_sha256, key: transcriptKey(lesson.id) }
+      : servedTranscript(lesson);
+    const etag = `"${served.sha256}"`;
+    const headers = new Headers({
+      "Content-Type": "application/json; charset=utf-8",
+      ETag: etag,
+      "Cache-Control": "private, no-cache",
     });
+    if (c.req.header("If-None-Match") === etag) {
+      return new Response(null, { status: 304, headers });
+    }
+    const object = await c.env.MEDIA.get(served.key);
+    if (object !== null) {
+      return new Response(object.body, { status: 200, headers });
+    }
+    if (attempt > 0 || original) {
+      throw new AppError("internal_error", "The transcript object is missing.", {
+        cause: "r2 object missing",
+      });
+    }
+    lesson = await readyLesson(c);
   }
-  return new Response(object.body, { status: 200, headers });
 });

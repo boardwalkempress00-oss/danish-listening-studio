@@ -52,7 +52,8 @@ export async function mergeLibrary(db: LocalDb, lessons: Lesson[]): Promise<Libr
 }
 
 /**
- * Saves the server's lesson list. A downloaded lesson the list no longer shows is kept, unless
+ * Saves the server's lesson list and refreshes downloaded transcripts that changed on the
+ * server. A downloaded lesson the list no longer shows is kept, unless
  * the server confirms it was deleted (for example on another device): then its download and
  * progress are removed from this device too.
  */
@@ -63,6 +64,17 @@ export async function cacheLessons(
 ): Promise<void> {
   const listed = new Set(lessons.map((lesson) => lesson.id));
   const downloads = new Set((await db.all("downloads")).map((d) => d.lesson_id));
+  const previous = new Map((await db.all("lessons")).map((lesson) => [lesson.id, lesson]));
+  // Downloaded transcripts that were corrected or restored since: fetch the new version now,
+  // while online. A failure keeps the old version and is retried on the next library load.
+  for (const lesson of lessons) {
+    if (!downloads.has(lesson.id)) continue;
+    try {
+      await offline.refreshTranscript(lesson, previous.get(lesson.id)?.transcript.sha256 ?? null);
+    } catch {
+      // Offline again or a transient error: keep the downloaded version.
+    }
+  }
   const kept: Lesson[] = [];
   for (const lesson of await db.all("lessons")) {
     if (listed.has(lesson.id) || !downloads.has(lesson.id)) continue;

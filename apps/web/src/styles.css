@@ -1187,3 +1187,161 @@ a.card:hover {
   gap: 8px;
   align-items: center;
 }
+
+/* Transcript editor (owner corrections). Inputs are 16px (no iOS zoom); targets are >= 44px. */
+.editor {
+  display: grid;
+  gap: 12px;
+}
+
+.editor-bar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.editor-state {
+  margin: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.editor-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.editor-actions .button {
+  min-height: 44px;
+  min-width: 88px;
+}
+
+.editor-help {
+  margin: 0;
+}
+
+.editor-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.editor-segment {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.editor-segment.active {
+  border-color: var(--accent);
+}
+
+.editor-segment.changed {
+  border-left: 4px solid var(--accent);
+}
+
+.editor-segment.selected {
+  box-shadow: var(--shadow);
+}
+
+.editor-summary {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: start;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.editor-texts {
+  display: grid;
+  gap: 2px;
+}
+
+.sentence-form {
+  padding: 12px;
+}
+
+.sentence-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sentence-tools .button {
+  min-height: 44px;
+}
+
+.word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.word-chip {
+  min-height: 44px;
+  font-size: 1rem;
+}
+
+.word-chip.estimated {
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+
+.word-input {
+  min-height: 44px;
+  width: 9em;
+  border: 2px solid var(--accent);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 16px;
+  background: var(--surface);
+  color: inherit;
+}
+
+.editor-restore {
+  padding: 8px 0 16px;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(var(--player-height) + var(--safe-bottom) + 12px);
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: var(--ok);
+  color: #ffffff;
+  box-shadow: var(--shadow);
+}

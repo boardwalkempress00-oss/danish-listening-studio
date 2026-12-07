@@ -33,6 +33,8 @@ export type ErrorCode =
   | "translation_incomplete"
   | "lesson_incomplete"
   | "quota_exceeded"
+  | "precondition_failed"
+  | "precondition_required"
   | "internal_error";
 
 export interface ErrorResponse {
@@ -67,7 +69,17 @@ export interface Lesson {
   segment_count: number | null;
   profile_fingerprint: string;
   audio: { sha256: string; size_bytes: number; content_type: string; uploaded: boolean };
-  transcript: { sha256: string; size_bytes: number; uploaded: boolean };
+  /**
+   * The transcript the app serves: the owner's corrected version when `edited`, otherwise the
+   * uploaded one. `sha256` is its ETag and the version `If-Match` must name when editing.
+   */
+  transcript: {
+    sha256: string;
+    size_bytes: number;
+    uploaded: boolean;
+    edited: boolean;
+    edited_at: string | null;
+  };
   created_at: string;
   updated_at: string;
   progress: Progress | null;

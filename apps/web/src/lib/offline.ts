@@ -24,6 +24,11 @@ export class DownloadError extends Error {
   }
 }
 
+/** The SHA-256 in a transcript response's ETag, or null. */
+export function etagSha256(response: Response): string | null {
+  return /^"([0-9a-f]{64})"$/.exec(response.headers.get("ETag") ?? "")?.[1] ?? null;
+}
+
 function audioKey(lessonId: string): string {
   return `/offline/${lessonId}/audio`;
 }
@@ -91,6 +96,7 @@ export class OfflineLibrary {
     signal?: AbortSignal,
   ): Promise<void> {
     const transcriptResponse = await this.client.transcriptResponse(lesson.id, signal);
+    const transcriptSha = etagSha256(transcriptResponse) ?? lesson.transcript.sha256;
     const result = validateTranscript(await transcriptResponse.json());
     if (!result.ok) {
       throw new DownloadError("The transcript failed validation.");
@@ -113,7 +119,11 @@ export class OfflineLibrary {
         },
       }),
     );
-    await this.db.put("transcripts", { lesson_id: lesson.id, transcript: result.value });
+    await this.db.put("transcripts", {
+      lesson_id: lesson.id,
+      transcript: result.value,
+      sha256: transcriptSha,
+    });
     await this.db.put("lessons", lesson);
     // Recorded last: only a complete, verified download counts.
     await this.db.put("downloads", {
@@ -126,6 +136,46 @@ export class OfflineLibrary {
 
   async transcript(lessonId: string): Promise<Transcript | null> {
     return (await this.db.get("transcripts", lessonId))?.transcript ?? null;
+  }
+
+  /**
+   * The transcript version a download holds. Downloads from before transcript editing have no
+   * recorded version: they hold the uploaded transcript, `fallback`.
+   */
+  async transcriptVersion(lessonId: string, fallback: string | null): Promise<string | null> {
+    const stored = await this.db.get("transcripts", lessonId);
+    return stored === undefined ? null : (stored.sha256 ?? fallback);
+  }
+
+  /** Replaces a downloaded lesson's transcript with a version the app already holds. */
+  async storeTranscript(lessonId: string, transcript: Transcript, sha256: string): Promise<void> {
+    if (await this.isDownloaded(lessonId)) {
+      await this.db.put("transcripts", { lesson_id: lessonId, transcript, sha256 });
+    }
+  }
+
+  /**
+   * Brings a downloaded lesson's transcript up to the version `lesson` names (after it was
+   * corrected or restored, possibly on another device). The new version replaces the old one
+   * only once it has downloaded and passed validation, so a failure keeps the old, playable
+   * version. Returns true when the transcript changed.
+   */
+  async refreshTranscript(lesson: Lesson, held: string | null): Promise<boolean> {
+    if (!(await this.isDownloaded(lesson.id))) return false;
+    const current = await this.transcriptVersion(lesson.id, held);
+    if (current === lesson.transcript.sha256) return false;
+    const response = await this.client.transcriptResponse(lesson.id);
+    const result = validateTranscript(await response.json());
+    if (!result.ok) {
+      throw new DownloadError("The updated transcript failed validation.");
+    }
+    await this.db.put("transcripts", {
+      lesson_id: lesson.id,
+      transcript: result.value,
+      sha256: etagSha256(response) ?? lesson.transcript.sha256,
+    });
+    await this.db.put("lessons", lesson);
+    return true;
   }
 
   /** An object URL for the downloaded audio (revoke it when done), or null. */

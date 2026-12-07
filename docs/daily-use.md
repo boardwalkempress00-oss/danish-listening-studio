@@ -55,6 +55,24 @@ Files already processed or uploaded are skipped, so after adding new files just 
 - **Download** keeps a lesson on the phone for listening without a connection. Position and saved words sync when the phone is back online.
 - If the app shows **Sign in required**, sign in again with your email and PIN (sessions last 24 hours). Downloads and offline changes are kept.
 
+## Correct a transcript
+
+Speech recognition sometimes misspells names or mishears a word. To fix it:
+
+1. Open the lesson and tap **Edit transcript** (it needs a connection).
+2. Tap the sentence. **Play** plays it once and **Repeat** loops it while you edit.
+3. Fix it:
+   - **One word:** tap the word, type the correction and press Enter. Type a space to split a word; clear the word to remove it.
+   - **Whole sentence:** edit the **Danish sentence** box. Words can be added, removed or joined.
+   - **Translation:** edit the **English translation** box.
+4. Tap **Save**. "Transcript saved." confirms it, and your other devices pick up the correction the next time they open the library online, including downloaded lessons.
+
+Unchanged words keep their exact timing. New or re-spaced words get estimated timing within the sentence (dotted underline in the editor), and highlighting, tapping words and **Repeat sentence** keep working. Sentence start and end times never change.
+
+**Cancel** discards your changes, and the app asks before leaving with unsaved changes. If the transcript was changed on another device in the meantime, saving stops and offers to load the latest version instead of overwriting it.
+
+**Restore original transcript** (in the editor) brings back the AI-generated transcript after you confirm, discarding all corrections to that lesson. Re-uploading a recording never overwrites your corrections.
+
 ## Manage and delete lessons
 
 - The library lists all lessons, newest first, with search and podcast filters. **Offline** lists downloads and their size; the trash icon next to a download frees space on the phone only.
@@ -63,7 +81,7 @@ Files already processed or uploaded are skipped, so after adding new files just 
   2. Tap **Delete** in the toolbar.
   3. Tap **Delete lesson** to confirm.
 
-  This removes the audio, transcript and listening progress from the server and frees the storage. It also removes the download from this phone, and from your other devices the next time they open the library online. Saved words are kept. Deleting needs a connection.
+  This removes the audio, transcript (and any corrections) and listening progress from the server and frees the storage. It also removes the download from this phone, and from your other devices the next time they open the library online. Saved words are kept. Deleting needs a connection.
 - **To restore a deleted lesson,** run `scripts/add-lessons.sh` on the same file again. Only the upload repeats.
 
 ## When something goes wrong

@@ -73,7 +73,7 @@ If the translation can't be made (for example, Cloudflare's AI service is busy, 
 
 **Cancel** discards your changes, and the app asks before leaving with unsaved changes. If the transcript was changed on another device in the meantime, saving stops and offers to load the latest version instead of overwriting it.
 
-Dansk i ørerne episodes are also checked against the official episode text on the podcast's website after you add them: spelling, names and punctuation follow the website, while words the speaker said differently are kept ([official transcript check](runbooks/official-transcripts.md)).
+Dansk i ørerne episodes are checked against the official episode text on the podcast's website before they appear in the app (add them with `--podcast "Dansk i ørerne"`). Spelling, names and punctuation follow the website, words the speaker said differently are kept, and the English is translated from the corrected Danish. If the website has no text for an episode yet, it stays on your Mac as *pending verification*: run the same command again later, or add `--publish-unverified` to publish it as it is ([official transcript check](runbooks/official-transcripts.md)).
 
 **Restore original transcript** (in the editor) brings back the AI-generated transcript after you confirm, discarding all corrections to that lesson. Re-uploading a recording never overwrites your corrections.
 

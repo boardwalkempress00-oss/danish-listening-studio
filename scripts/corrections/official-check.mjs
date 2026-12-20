@@ -14,7 +14,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -33,7 +33,7 @@ import {
   extractEpisodeText,
   fetchCached,
   PODCAST,
-  SITE,
+  sitemap,
 } from "./source.mjs";
 
 const ROOT = new URL("../../", import.meta.url).pathname;
@@ -53,13 +53,6 @@ function originFor(environment) {
   ).trim();
   if (!/^[a-z0-9.-]+$/u.test(host)) throw new Error(`no app hostname for ${environment}`);
   return `https://${host}`;
-}
-
-async function sitemap() {
-  const file = join(WORK, "_site/podcast-sitemap.xml");
-  // New episodes appear in the sitemap: use a copy at most a day old.
-  if (existsSync(file) && Date.now() - statSync(file).mtimeMs > 86_400_000) rmSync(file);
-  return fetchCached(`${SITE}/podcast-sitemap.xml`, file);
 }
 
 function ownerJson(client, path) {
@@ -218,7 +211,7 @@ async function main() {
     )
     .filter((l) => !values["skip-episode"].includes(String(episodeNumber(l.title))))
     .sort((a, b) => (episodeNumber(a.title) ?? 0) - (episodeNumber(b.title) ?? 0));
-  const xml = await sitemap();
+  const xml = await sitemap(join(WORK, "_site/podcast-sitemap.xml"));
   const reports = [];
   for (const lesson of lessons) {
     let entry;

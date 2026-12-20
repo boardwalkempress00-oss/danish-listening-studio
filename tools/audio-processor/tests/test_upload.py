@@ -1,5 +1,6 @@
 """Uploading completed lessons to the API (against an in-process fake of its protocol)."""
 
+import hashlib
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -13,6 +14,9 @@ from audio_processor.batch import BatchOptions, processing_profile
 from audio_processor.errors import OutputFileError
 from audio_processor.upload import (
     MAX_AUDIO_BYTES,
+    UNCHECKED,
+    VERIFICATION_FILE,
+    VERIFIED_FILE,
     ApiClient,
     Credentials,
     LocalLesson,
@@ -53,6 +57,34 @@ def uploader(
     return Uploader(
         client, harness.output, profile, podcast="Synthetic", progress=harness.messages.append
     )
+
+
+def verified_uploader(server: FakeServer, harness: Harness, **flags: bool) -> Uploader:
+    up = uploader(server, harness)
+    up.require_verification = True
+    up.publish_unverified = flags.get("publish_unverified", False)
+    return up
+
+
+def record_check(
+    harness: Harness, audio: Path, status: str, *, reason: str | None = None, stale: bool = False
+) -> bytes:
+    """Writes what scripts/corrections/prepare.mjs writes; returns the verified transcript."""
+    profile = processing_profile(BatchOptions(output_dir=harness.output))
+    lesson = local_lesson(audio, harness.output, profile)
+    directory = harness.output / "lessons" / lesson.lesson_id / profile.fingerprint
+    verified = lesson.transcript + b" "
+    record: dict[str, Any] = {
+        "status": status,
+        "reason": reason,
+        "checked_at": "2026-12-20T00:00:00Z",
+        "transcript_sha256": "0" * 64 if stale else lesson.transcript_sha256,
+    }
+    if status == "verified":
+        (directory / VERIFIED_FILE).write_bytes(verified)
+        record["verified_sha256"] = hashlib.sha256(verified).hexdigest()
+    (directory / VERIFICATION_FILE).write_text(json.dumps(record))
+    return verified
 
 
 def processed(harness: Harness, *names: str) -> list[Path]:
@@ -373,6 +405,106 @@ def test_local_lesson_reads_the_verified_lesson(batch_harness: Harness) -> None:
     assert (lesson.content_type, lesson.duration_ms) == ("audio/wav", 60000)
 
 
+# --- Official-transcript verification ---------------------------------------------------------
+
+
+def test_a_verified_transcript_is_published_as_the_corrected_version(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    [audio] = processed(batch_harness, "episode.mp3")
+    verified = record_check(batch_harness, audio, "verified")
+
+    report, _ = verified_uploader(server, batch_harness).run([audio])
+
+    [result] = report.files
+    assert result.status == "uploaded"
+    assert [s.step for s in result.steps] == [
+        "register",
+        "audio",
+        "transcript",
+        "verified",
+        "complete",
+    ]
+    lesson = server.api.lessons[result.lesson_id or ""]
+    assert (lesson.verified, lesson.status) == (verified, "ready")
+
+
+def test_unverified_lessons_are_kept_back_when_verification_is_required(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    unchecked, pending, described, stale = processed(
+        batch_harness, "a.mp3", "b.mp3", "c.mp3", "d.mp3"
+    )
+    record_check(batch_harness, pending, "pending")
+    record_check(batch_harness, described, "pending", reason="no official episode page yet")
+    record_check(batch_harness, stale, "verified", stale=True)
+
+    report, path = verified_uploader(server, batch_harness).run(
+        [unchecked, pending, described, stale]
+    )
+
+    assert [(f.status, f.reason) for f in report.files] == [
+        ("pending_verification", UNCHECKED),
+        ("pending_verification", UNCHECKED),
+        ("pending_verification", "no official episode page yet"),
+        ("pending_verification", "the check belongs to an earlier transcript; run it again"),
+    ]
+    assert report.status == "completed"
+    assert server.api.lessons == {}
+    assert json.loads(path.read_text())["counts"]["pending_verification"] == 4
+
+
+def test_published_lessons_are_not_reported_as_pending_verification(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    [audio] = processed(batch_harness, "episode.mp3")
+    uploader(server, batch_harness).run([audio])
+
+    report, _ = verified_uploader(server, batch_harness).run([audio])
+
+    assert [(f.status, f.reason) for f in report.files] == [("skipped", "already uploaded")]
+
+
+def test_a_failing_status_check_fails_the_file(batch_harness: Harness, server: FakeServer) -> None:
+    [audio] = processed(batch_harness, "episode.mp3")
+    server.api.fail("GET lessons", 403)
+
+    report, _ = verified_uploader(server, batch_harness).run([audio])
+
+    assert report.files[0].status == "failed"
+
+
+def test_the_owner_can_publish_an_unverified_lesson(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    [audio] = processed(batch_harness, "episode.mp3")
+    record_check(batch_harness, audio, "pending")
+
+    report, _ = verified_uploader(server, batch_harness, publish_unverified=True).run([audio])
+
+    [result] = report.files
+    assert result.status == "uploaded"
+    assert server.api.lessons[result.lesson_id or ""].verified is None
+
+
+def test_a_verified_transcript_that_does_not_match_its_record_is_refused(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    [audio] = processed(batch_harness, "episode.mp3")
+    record_check(batch_harness, audio, "verified")
+    profile = processing_profile(BatchOptions(output_dir=batch_harness.output))
+    lesson = local_lesson(audio, batch_harness.output, profile)
+    directory = batch_harness.output / "lessons" / lesson.lesson_id / profile.fingerprint
+    (directory / VERIFIED_FILE).write_bytes(b"{}")
+
+    report, _ = verified_uploader(server, batch_harness).run([audio])
+
+    [result] = report.files
+    assert result.status == "failed"
+    assert "does not match its record" in (result.reason or "")
+    assert server.api.lessons == {}
+
+
 # --- CLI ---------------------------------------------------------------------------------------
 
 runner = CliRunner(env={"COLUMNS": "200", "NO_COLOR": "1", "TERM": "dumb"})
@@ -429,6 +561,24 @@ def test_upload_command_to_a_local_api_without_credentials(
 
     assert code == 0
     assert "1 uploaded" in stdout
+
+
+@pytest.mark.cli
+def test_upload_command_keeps_back_unverified_lessons(
+    batch_harness: Harness, server: FakeServer
+) -> None:
+    processed(batch_harness, "episode.mp3")
+    env = {"DLS_ACCESS_CLIENT_ID": CLIENT_ID, "DLS_ACCESS_CLIENT_SECRET": CLIENT_SECRET}
+    args = ["upload", str(batch_harness.audio), "-o", str(batch_harness.output)]
+
+    code, stdout, _ = invoke(*args, "--api-url", server.url, "--require-verification", env=env)
+    assert code == 0
+    assert "1 pending verification" in stdout
+
+    code, stdout, _ = invoke(
+        *args, "--api-url", server.url, "--require-verification", "--publish-unverified", env=env
+    )
+    assert (code, "1 uploaded" in stdout) == (0, True)
 
 
 @pytest.mark.cli

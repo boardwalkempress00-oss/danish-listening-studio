@@ -2,6 +2,10 @@
 // and episode texts are private and never enter the repository.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 import {
   applyCorrections,
@@ -12,6 +16,13 @@ import {
 } from "./apply.mjs";
 import { englishFor, fixNames, reviewNotes } from "./english.mjs";
 import { normalize, officialWords, planCorrections, similarity } from "./plan.mjs";
+import {
+  audioFiles,
+  lessonFolders,
+  VERIFICATION_FILE,
+  VERIFIED_FILE,
+  verifyLesson,
+} from "./prepare.mjs";
 import { publish, saveRounds } from "./publish.mjs";
 import { episodeNumber, episodeUrl, extractEpisodeText, fetchCached } from "./source.mjs";
 
@@ -274,5 +285,122 @@ describe("source", () => {
       fetchCached("https://example.test/x", "/nonexistent/dls-test-cache", { pause: 0 }),
       /refusing/u,
     );
+  });
+});
+
+describe("prepare (local check before upload)", () => {
+  // A longer invented episode: the official text must have at least 100 words.
+  const filler = Array.from({ length: 20 }, (_, k) => [
+    `Dette er sætning nummer ${k + 1} om dansk kultur.`,
+    `This is sentence number ${k + 1} about Danish culture.`,
+  ]);
+  const episode = () =>
+    transcript([
+      ["Hej og velkommen til Dansk i ørene.", "Hello and welcome to Danish in the ears."],
+      ["I dag taler vi om Midi ID.", "Today we talk about Midi ID."],
+      ...filler,
+    ]);
+  const article = `Hej og velkommen til ”Dansk i ørerne”. I dag taler vi om MitID. ${filler
+    .map(([da]) => da)
+    .join(" ")}`;
+  const page = `<div class="secondline-themes-blog-single-excerpt"><p>${article}</p></div>`;
+  const xml = "<url><loc>https://danskioererne.dk/podcast/120-mitid/</loc></url>";
+  const translate = (document) => ({
+    segments: document.segments.map((s) => ({ translations: { en: { text: `EN ${s.text}` } } })),
+  });
+
+  function setup() {
+    const root = mkdtempSync(join(tmpdir(), "dls-prepare-"));
+    const folder = join(root, "lessons", "lesson", "profile");
+    mkdirSync(folder, { recursive: true });
+    const raw = JSON.stringify(episode());
+    writeFileSync(join(folder, "transcript.json"), raw);
+    const transcriptSha = createHash("sha256").update(raw).digest("hex");
+    writeFileSync(
+      join(folder, "manifest.json"),
+      JSON.stringify({ transcript_sha256: transcriptSha }),
+    );
+    const base = {
+      folder,
+      title: "#120 MitID",
+      lessonId: "lesson",
+      work: join(root, "corrections"),
+      xml,
+      translate,
+      fetchPage: async () => page,
+    };
+    return { root, folder, base, transcriptSha };
+  }
+  const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+  it("writes a verified transcript with English from the corrected Danish", async () => {
+    const { folder, base, transcriptSha } = setup();
+    const entry = await verifyLesson(base);
+    assert.equal(entry.status, "verified");
+    assert.deepEqual(entry.problems, []);
+    const record = read(join(folder, VERIFICATION_FILE));
+    const bytes = readFileSync(join(folder, VERIFIED_FILE));
+    assert.equal(record.status, "verified");
+    assert.equal(record.transcript_sha256, transcriptSha);
+    assert.equal(record.verified_sha256, createHash("sha256").update(bytes).digest("hex"));
+    const verified = JSON.parse(bytes);
+    assert.equal(verified.segments[1].text, "I dag taler vi om MitID.");
+    assert.equal(verified.segments[1].translations.en.text, "EN I dag taler vi om MitID.");
+    assert.equal(
+      verified.segments[0].translations.en.text,
+      "EN Hej og velkommen til ”Dansk i ørerne”.",
+    );
+    verified.segments.forEach((s, i) => {
+      assert.equal(s.start_ms, episode().segments[i].start_ms);
+      assert.equal(s.end_ms, episode().segments[i].end_ms);
+    });
+    assert.equal((await verifyLesson(base)).reason, "already verified");
+    assert.equal((await verifyLesson({ ...base, force: true })).status, "verified");
+  });
+
+  it("keeps a lesson pending when the official text is missing or does not match", async () => {
+    const cases = [
+      [{ xml: "<urlset/>" }, "no official episode page yet"],
+      [{ title: "MitID" }, "no episode number in the file name"],
+      [
+        { fetchPage: async () => Promise.reject(new Error("HTTP 404")) },
+        "official text unavailable: HTTP 404",
+      ],
+    ];
+    for (const [change, reason] of cases) {
+      const { folder, base } = setup();
+      const entry = await verifyLesson({ ...base, ...change });
+      assert.deepEqual([entry.status, entry.reason], ["pending", reason]);
+      assert.equal(read(join(folder, VERIFICATION_FILE)).status, "pending");
+      assert.equal(existsSync(join(folder, VERIFIED_FILE)), false);
+    }
+    const { base } = setup();
+    const other = Array.from({ length: 120 }, (_, k) => `vejret${k}`).join(" ");
+    const entry = await verifyLesson({
+      ...base,
+      fetchPage: async () =>
+        `<div class="secondline-themes-blog-single-excerpt"><p>${other}</p></div>`,
+    });
+    assert.match(entry.reason, /does not match the recording/u);
+  });
+
+  it("never touches a lesson corrected earlier in the app", async () => {
+    const { folder, base } = setup();
+    mkdirSync(join(base.work, "lesson"), { recursive: true });
+    writeFileSync(join(base.work, "lesson", "published.json"), "{}");
+    assert.equal((await verifyLesson(base)).reason, "already corrected in the app");
+    assert.equal(existsSync(join(folder, VERIFICATION_FILE)), false);
+  });
+
+  it("finds audio files and processed lesson folders", () => {
+    const { root } = setup();
+    writeFileSync(join(root, "a.MP3"), "x");
+    writeFileSync(join(root, "notes.txt"), "x");
+    assert.deepEqual(
+      audioFiles([root]).map((p) => p.split("/").at(-1)),
+      ["a.MP3"],
+    );
+    assert.equal(lessonFolders(root, "lesson").length, 1);
+    assert.deepEqual(lessonFolders(root, "missing"), []);
   });
 });

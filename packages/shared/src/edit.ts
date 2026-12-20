@@ -274,19 +274,38 @@ export function danishOf(segment: TranscriptSegment): string {
 }
 
 /**
- * A sentence's words as spoken: lowercase letters and digits only. Punctuation, capitalization
- * and how words are joined do not change what an English translation describes.
+ * What a sentence says, for deciding whether its English must be translated again.
+ *
+ * Ignored, because they do not change what an English translation describes: commas, quotes,
+ * dashes, hyphens, spacing, and the capital letter that starts a sentence. Kept, because they
+ * can change the meaning: the words themselves, question and exclamation marks, capitals inside
+ * a sentence ("venstre" or the party "Venstre"), and punctuation between digits ("2,5", "4-6").
  */
-export function spokenWordsOf(segment: TranscriptSegment): string {
-  return tokenize(segment.text)
-    .map((token) =>
-      token
-        .normalize("NFC")
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}]+/gu, ""),
-    )
-    .filter((token) => token !== "")
-    .join(" ");
+export function meaningOf(segment: TranscriptSegment): string {
+  const words: string[] = [];
+  let sentenceStart = true;
+  for (const token of tokenize(segment.text)) {
+    const text = token.normalize("NFC");
+    const chars = [...text];
+    const digit = (k: number) => /\p{N}/u.test(chars[k] ?? "");
+    const core = chars
+      .filter(
+        (ch, k) =>
+          /[\p{L}\p{N}%]/u.test(ch) || (/[.,:\-–]/u.test(ch) && digit(k - 1) && digit(k + 1)),
+      )
+      .join("");
+    if (core !== "") {
+      words.push(sentenceStart ? core.charAt(0).toLowerCase() + core.slice(1) : core);
+    }
+    const end = /[.!?:]["”’»)]*$/u.exec(text);
+    if (end !== null) {
+      if (/[!?]/u.test(end[0])) words.push(end[0].includes("?") ? "?" : "!");
+      sentenceStart = true;
+    } else if (core !== "") {
+      sentenceStart = false;
+    }
+  }
+  return words.join(" ");
 }
 
 function englishOf(segment: TranscriptSegment): string {
@@ -305,8 +324,9 @@ export interface RetranslationPlan {
  * Danish that is no longer there.
  *
  * A sentence needs it when its Danish words differ from `base` (the version the edit started
- * from) while its English is still `base`'s: only the Danish was corrected. Corrections of
- * punctuation or capitalization alone keep the English. English the owner wrote
+ * from) while its English is still `base`'s: only the Danish was corrected. Corrections that
+ * do not change the meaning (`meaningOf`), such as a comma or a sentence's first capital, keep
+ * the English. English the owner wrote
  * is kept. When the Danish is back to the uploaded `original`, its original English is used
  * instead of a new translation; when no speech is left, the English is removed.
  */
@@ -325,17 +345,14 @@ export function planRetranslation(
   const segments = edited.segments.map((segment, index) => {
     const before = base.segments[index] as TranscriptSegment;
     const danish = danishOf(segment);
-    if (
-      spokenWordsOf(segment) === spokenWordsOf(before) ||
-      englishOf(segment) !== englishOf(before)
-    ) {
+    if (meaningOf(segment) === meaningOf(before) || englishOf(segment) !== englishOf(before)) {
       return segment;
     }
     if (!containsSpeechText(danish)) {
       return withEnglishText(segment, "");
     }
     const uploaded = original.segments[index] as TranscriptSegment;
-    if (spokenWordsOf(segment) === spokenWordsOf(uploaded) && englishOf(uploaded) !== "") {
+    if (meaningOf(segment) === meaningOf(uploaded) && englishOf(uploaded) !== "") {
       return withEnglishText(segment, englishOf(uploaded));
     }
     sentences.push(index);

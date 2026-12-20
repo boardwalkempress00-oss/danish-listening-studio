@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   alignWords,
   editProblems,
+  meaningOf,
   planRetranslation,
   segmentChanged,
   type Transcript,
@@ -313,12 +314,38 @@ describe("planRetranslation", () => {
     expect(plan.document).toBe(edited);
   });
 
-  it("keeps the English for punctuation and capitalization corrections", () => {
-    const edited = original();
-    edited.segments[0] = withDanishText(edited.segments[0]!, "Jeg spiser Rugbrød i dag!");
-    expect(planRetranslation(original(), original(), edited).sentences).toEqual([]);
-    edited.segments[0] = withDanishText(edited.segments[0]!, "Jeg spiser rugbrødet i dag.");
-    expect(planRetranslation(original(), original(), edited).sentences).toEqual([0]);
+  it("keeps the English for corrections that do not change the meaning", () => {
+    const plan = (text: string) => {
+      const edited = original();
+      edited.segments[0] = withDanishText(edited.segments[0]!, text);
+      return planRetranslation(original(), original(), edited).sentences;
+    };
+    expect(plan("Jeg spiser rugbrød, i dag.")).toEqual([]);
+    expect(plan("jeg spiser ”rugbrød” i dag")).toEqual([]);
+    expect(plan("Jeg spiser rugbrødet i dag.")).toEqual([0]);
+  });
+
+  it("translates again when punctuation or capitals change the meaning", () => {
+    const plan = (text: string) => {
+      const edited = original();
+      edited.segments[0] = withDanishText(edited.segments[0]!, text);
+      return planRetranslation(original(), original(), edited).sentences;
+    };
+    expect(plan("Jeg spiser rugbrød i dag?")).toEqual([0]);
+    expect(plan("Jeg spiser rugbrød i dag!")).toEqual([0]);
+    expect(plan("Jeg spiser Rugbrød i dag.")).toEqual([0]);
+  });
+
+  it("knows which punctuation and capitals carry meaning", () => {
+    const meaning = (text: string) => meaningOf({ ...sentence(), text });
+    expect(meaning("Han bor i Venstre-byen, ikke?")).toBe("han bor i Venstrebyen ikke ?");
+    expect(meaning("Det koster 2,5 kr. Det er 4-6 uger.")).toBe(
+      "det koster 2,5 kr det er 4-6 uger",
+    );
+    expect(meaning("Det koster 25 kr.")).not.toBe(meaning("Det koster 2,5 kr."));
+    expect(meaning("Partiet venstre")).not.toBe(meaning("Partiet Venstre"));
+    expect(meaning("Han kom. Hun gik.")).toBe(meaning("han kom. hun gik"));
+    expect(meaning("50 %")).toBe("50 %");
   });
 
   it("ignores spacing-only changes", () => {

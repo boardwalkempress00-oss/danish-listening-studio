@@ -23,6 +23,7 @@ class Lesson:
     status: str = "pending"
     audio: bytes | None = None
     transcript: bytes | None = None
+    verified: bytes | None = None
 
 
 @dataclass
@@ -137,6 +138,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return 200, {"status": "ok", "environment": "fake"}
         lesson_id = parts[1]
         lesson = api.lessons.get(lesson_id)
+        if self.command == "GET":
+            return (200, api.state(lesson_id)) if lesson else _error("not_found", 404)
         if len(parts) == 2:
             registration = json.loads(body)
             if registration["audio"]["sha256"][:32] != lesson_id:
@@ -157,6 +160,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.headers.get("Content-Type") != expected["audio"]["content_type"]:
                 return _error("unsupported_media_type", 415)
             lesson.audio = body
+        elif parts[2:] == ["transcript", "verified"]:
+            if lesson.status != "pending":
+                return _error("conflict", 409)
+            if lesson.transcript is None:
+                return _error("lesson_incomplete", 409)
+            lesson.verified = body
         elif parts[2] == "transcript":
             if hashlib.sha256(body).hexdigest() != expected["transcript"]["sha256"]:
                 return _error("integrity_mismatch", 422)

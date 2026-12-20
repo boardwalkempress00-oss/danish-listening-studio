@@ -84,6 +84,13 @@ Boundaries:
 - Prioritize Cloudflare free-tier usage.
 - **Never provision billable resources or enable paid features without explicit user approval.**
 
+### Dansk i ørerne transcripts
+
+- New Dansk i ørerne recordings are checked against their official episode text on danskioererne.dk before they are relied on: `scripts/add-lessons.sh --podcast "Dansk i ørerne"` runs `scripts/corrections/official-check.mjs` after the upload ([ADR 0013](docs/architecture/adr/0013-official-transcript-verification.md), [runbook](docs/runbooks/official-transcripts.md)).
+- Whisper provides speech recognition and timing; the official text is the linguistic reference for spelling, names, punctuation and recognition errors. Keep the spoken wording where the speaker differs from the text, flag uncertain differences instead of inventing corrections, and never move words between sentences or change sentence times.
+- Publish only through the transcript revision API, so the AI original stays restorable; keep the owner's manual corrections; never recheck a lesson with `published.json` unless asked.
+- Official texts are copyrighted: fetch politely from the site only, keep them and all working transcripts in the Git-ignored `data/transcripts/corrections/`, never commit, log or send them to external AI services. Tests use invented sentences.
+
 ## Working agreement
 
 The objective is a complete, reliable, usable application, delivered quickly. Work proceeds in functional **milestones** (see the README roadmap).

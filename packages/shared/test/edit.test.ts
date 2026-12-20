@@ -313,6 +313,14 @@ describe("planRetranslation", () => {
     expect(plan.document).toBe(edited);
   });
 
+  it("keeps the English for punctuation and capitalization corrections", () => {
+    const edited = original();
+    edited.segments[0] = withDanishText(edited.segments[0]!, "Jeg spiser Rugbrød i dag!");
+    expect(planRetranslation(original(), original(), edited).sentences).toEqual([]);
+    edited.segments[0] = withDanishText(edited.segments[0]!, "Jeg spiser rugbrødet i dag.");
+    expect(planRetranslation(original(), original(), edited).sentences).toEqual([0]);
+  });
+
   it("ignores spacing-only changes", () => {
     const edited = original();
     edited.segments[0] = { ...edited.segments[0]!, text: "  Jeg spiser rugbrød  i dag. " };

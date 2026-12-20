@@ -73,6 +73,8 @@ If the translation can't be made (for example, Cloudflare's AI service is busy, 
 
 **Cancel** discards your changes, and the app asks before leaving with unsaved changes. If the transcript was changed on another device in the meantime, saving stops and offers to load the latest version instead of overwriting it.
 
+Dansk i ørerne episodes are also checked against the official episode text on the podcast's website after you add them: spelling, names and punctuation follow the website, while words the speaker said differently are kept ([official transcript check](runbooks/official-transcripts.md)).
+
 **Restore original transcript** (in the editor) brings back the AI-generated transcript after you confirm, discarding all corrections to that lesson. Re-uploading a recording never overwrites your corrections.
 
 ## Manage and delete lessons

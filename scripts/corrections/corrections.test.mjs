@@ -137,6 +137,26 @@ describe("apply", () => {
     );
   });
 
+  it("applies an override on top of a sentence the owner corrected", () => {
+    const served = structuredClone(SPOKEN);
+    served.segments[2] = {
+      ...withEnglish(served, new Map([[2, "Owner English."]])).segments[2],
+    };
+    served.segments[2].text = "Jeg synes, det er rigtigt spændende.";
+    served.segments[2].words[4].text = "rigtigt";
+    const sentences = withOverrides([], { 3: "Jeg synes, det er rigtig spændende!" }, SPOKEN);
+    const { document, applied, keptManual } = applyCorrections({
+      original: SPOKEN,
+      served,
+      sentences,
+    });
+    assert.deepEqual(keptManual, []);
+    assert.equal(applied[0].keepEnglish, true);
+    assert.equal(document.segments[2].text, "Jeg synes, det er rigtig spændende!");
+    assert.equal(document.segments[2].translations.en.text, "Owner English.");
+    assert.equal(document.segments[2].start_ms, served.segments[2].start_ms);
+  });
+
   it("redoes sentences an interrupted run already saved", () => {
     const plan = planCorrections(SPOKEN, ARTICLE);
     const first = applyCorrections({ original: SPOKEN, served: SPOKEN, sentences: plan.sentences });
@@ -185,8 +205,13 @@ describe("apply", () => {
 describe("english", () => {
   it("fixes the podcast name and flags missing names and odd lengths", () => {
     assert.equal(fixNames("Welcome to Danish in the ears."), "Welcome to “Dansk i ørerne”.");
+    assert.equal(fixNames("Welcome to “Dance in the Ears”."), "Welcome to “Dansk i ørerne”.");
     assert.deepEqual(reviewNotes("Vi bor i Aarhus nu.", "We live in Aarhus now."), []);
     assert.match(reviewNotes("Vi bor i Aarhus nu.", "We live there now.").join(), /Aarhus/u);
+    assert.deepEqual(
+      reviewNotes("Vi bor i Danmark. Grønland er stort.", "We live in Denmark. Greenland is big."),
+      [],
+    );
     assert.match(reviewNotes("Det er en lang sætning om mange ting.", "Yes.").join(), /ratio/u);
     const translated = { segments: [{ translations: { en: { text: "Danish in the ears" } } }] };
     assert.deepEqual([...englishFor(translated, [0])], [[0, "“Dansk i ørerne”"]]);

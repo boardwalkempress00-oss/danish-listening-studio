@@ -37,7 +37,7 @@ The site allows crawling (robots.txt has an empty Disallow) and shows the texts 
    - Corrected sentences whose local English equals the old English would be translated by the server (ADR 0012). They are first saved in rounds of at most 25, then the final save sets the reviewed English.
    - Afterwards, the served version must match the intended document byte for byte, and the original must be unchanged.
 5. **Once only.** A private `published.json` per lesson records a finished check. Later runs, including the automatic run after every upload, skip such lessons unless `--force` is passed. A failed or interrupted run can be repeated safely.
-6. **Reviewed overrides.** An article typo that no rule can detect, such as a misspelt name, gets a private per-lesson `overrides.json` that maps a sentence number to text, or to `null` to keep the sentence as spoken.
+6. **Reviewed overrides.** An article typo or a recognition error that no rule can decide, such as a misspelt name, gets a private per-lesson `overrides.json` that maps a sentence number to text, or to `null` to keep the sentence as spoken. On a sentence the owner corrected, an override applies on top of the owner's version and keeps its English. Reviewed English for translation errors goes in `english.json`.
 7. **Future episodes.** `scripts/add-lessons.sh --podcast "Dansk i ørerne"` runs the check after the upload. If the episode text isn't online yet, the lesson keeps the AI transcript and is checked on the next run.
 8. **Retranslation rule.** A change of punctuation or capitals alone no longer counts as new Danish for automatic retranslation (`spokenWordsOf` in `@dls/shared`), so such corrections keep their English and use no Workers AI allowance.
 9. **Privacy and access.**

@@ -22,15 +22,27 @@ export function applyCorrections({ original, served, sentences }) {
   const applied = [];
   const keptManual = [];
   const timing = { kept: 0, textOnly: 0, retimed: 0 };
-  for (const { index, from, to } of sentences) {
+  for (const { index, from, to, override = false } of sentences) {
     const uploaded = original.segments[index];
     const next = withDanishText(uploaded, to);
     const before = served.segments[index];
     // A sentence this check already saved in an interrupted run is redone; any other change of
     // the served sentence is the owner's own correction and is kept.
     const ours = danishOf(before) === danishOf(next);
-    if (!sameSegment(before, uploaded) && !ours) {
+    const manual = !sameSegment(before, uploaded) && !ours;
+    if (manual && !override) {
       keptManual.push({ sentence: index + 1, manual: before.text, proposed: to });
+      continue;
+    }
+    if (manual) {
+      // A reviewed override of a sentence the owner corrected: applied to the owner's version,
+      // whose timing and English stay.
+      const onManual = withDanishText(before, to);
+      if (onManual.start_ms !== before.start_ms || onManual.end_ms !== before.end_ms) {
+        throw new Error(`sentence ${index + 1}: sentence times would change`);
+      }
+      document.segments[index] = onManual;
+      applied.push({ index, from: before.text, to: onManual.text, keepEnglish: true });
       continue;
     }
     if (next.start_ms !== uploaded.start_ms || next.end_ms !== uploaded.end_ms) {
@@ -87,7 +99,8 @@ export function serverTranslations(original, served, document) {
 
 /**
  * Reviewed per-sentence decisions (1-based sentence number → Danish text, or null to keep the
- * sentence unchanged), for article errors no rule can detect, such as a typo in a name.
+ * sentence unchanged), for article errors no rule can detect, such as a typo in a name. An
+ * override also applies to a sentence the owner corrected, on top of the owner's version.
  */
 export function withOverrides(sentences, overrides, original) {
   const byIndex = new Map(sentences.map((s) => [s.index, s]));
@@ -98,7 +111,10 @@ export function withOverrides(sentences, overrides, original) {
       throw new Error(`override for sentence ${number}: no such spoken sentence`);
     }
     if (text === null) byIndex.delete(index);
-    else byIndex.set(index, { index, from: segment.words.map((w) => w.text).join(" "), to: text });
+    else {
+      const from = segment.words.map((w) => w.text).join(" ");
+      byIndex.set(index, { index, from, to: text, override: true });
+    }
   }
   return [...byIndex.values()].sort((a, b) => a.index - b.index);
 }

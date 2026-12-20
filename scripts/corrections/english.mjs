@@ -9,7 +9,7 @@ const ROOT = new URL("../../", import.meta.url).pathname;
 
 /** Proper names OPUS-MT translates or misspells. */
 const NAMES = [
-  [/[“”"]?Danish in the ears[“”"]?/giu, "“Dansk i ørerne”"],
+  [/[“”"]?(?:Danish|Dance) in the ears[“”"]?/giu, "“Dansk i ørerne”"],
   [/\bDansk i ørene\b/gu, "Dansk i ørerne"],
 ];
 
@@ -18,18 +18,65 @@ export function fixNames(english) {
   return NAMES.reduce((text, [pattern, name]) => text.replace(pattern, name), english).trim();
 }
 
+/** Danish names with an English form (stem → English stems that count as present). */
+const ENGLISH_NAMES = new Map(
+  Object.entries({
+    danmark: ["denmark", "danish", "dane"],
+    dansk: ["danish", "denmark", "dane"],
+    grønland: ["greenland"],
+    københavn: ["copenhagen"],
+    norge: ["norway", "norwegian"],
+    sverige: ["sweden", "swedish"],
+    tyskland: ["germany", "german"],
+    island: ["iceland"],
+    færøerne: ["faroe"],
+    europa: ["europe"],
+    afrika: ["africa"],
+    brasilien: ["brazil"],
+    grækenland: ["greece", "greek"],
+    storbritannien: ["britain", "british", "uk"],
+    frankrig: ["france", "french"],
+    spanien: ["spain", "spanish"],
+    italien: ["italy", "italian"],
+    rusland: ["russia", "russian"],
+    kina: ["china", "chinese"],
+    usa: ["usa", "us", "united states", "america"],
+    mærsk: ["maersk", "mærsk"],
+    folketinget: ["parliament", "folketing"],
+    folkeparti: ["party"],
+    olympiske: ["olympic"],
+    lege: ["games", "olympic"],
+    slot: ["castle", "palace"],
+    skat: ["tax"],
+    kong: ["king"],
+    dronning: ["queen"],
+    anden: ["second"],
+    verdenskrig: ["war"],
+    venstre: ["venstre", "liberal", "left"],
+    konservative: ["conservative"],
+    socialdemokratiet: ["social democra"],
+    fyn: ["funen", "fyn"],
+    jylland: ["jutland"],
+    sjælland: ["zealand"],
+  }),
+);
+
 /**
- * Translations to look at: a capitalized Danish name (not the first word) missing from the
+ * Translations to look at: a capitalized Danish name (not starting a sentence) missing from the
  * English, or English far shorter or longer than the Danish.
  */
 export function reviewNotes(danish, english) {
   const notes = [];
-  const words = danish.split(/\s+/u).slice(1);
-  for (const word of words) {
+  const lower = english.toLowerCase();
+  const words = danish.split(/\s+/u);
+  for (const [k, word] of words.entries()) {
+    if (k === 0 || /[.!?:]["”]?$/u.test(words[k - 1])) continue;
     const name = word.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
     if (name.length < 3 || name[0] !== name[0].toUpperCase() || /^\d/u.test(name)) continue;
     const stem = name.replace(/(s|ens|ets|en|et)$/u, "").toLowerCase();
-    if (!english.toLowerCase().includes(stem.slice(0, Math.max(3, stem.length - 1)))) {
+    const known = [...ENGLISH_NAMES].find(([danishName]) => stem.startsWith(danishName));
+    if (known?.[1].some((form) => lower.includes(form))) continue;
+    if (!lower.includes(stem.slice(0, Math.max(3, stem.length - 1)))) {
       notes.push(`name "${name}" missing from the English`);
     }
   }

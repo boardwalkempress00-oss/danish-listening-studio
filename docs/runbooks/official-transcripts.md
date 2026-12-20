@@ -55,7 +55,8 @@ The full report is `data/transcripts/corrections/report-<env>-<date>.json` (priv
 
 - **Discrepancies** are places where the audio and the article differ and the spoken words were kept. Listen to the sentence if one looks like a recognition error, then correct it in the app's editor.
 - **English review notes** flag a name missing from the English or an odd length. Fix them in the editor. Hand-written English is kept.
-- **Article typos:** to override a sentence, write `data/transcripts/corrections/<lessonId>/overrides.json`, for example `{"23": "Det var Fredrik Bajer, der fremsatte lovforslaget.", "45": null}`. Sentence numbers are 1-based. `null` keeps the sentence as spoken. Then rerun that episode.
+- **Article typos:** to override a sentence, write `data/transcripts/corrections/<lessonId>/overrides.json`, for example `{"23": "Det var Fredrik Bajer, der fremsatte lovforslaget.", "45": null}`. Sentence numbers are 1-based. `null` keeps the sentence as spoken. An override of a sentence you corrected yourself in the app applies on top of your version and keeps its English. Then rerun that episode.
+- **Translation errors:** write `data/transcripts/corrections/<lessonId>/english.json` with the reviewed English, for example `{"38": "The most popular New Year’s resolutions in Denmark are …"}`.
 
 ## Recovery
 
@@ -69,7 +70,8 @@ Everything lives in `data/transcripts/corrections/<lessonId>/`, which is Git-ign
 - `corrections.json`;
 - `final.json`;
 - `published.json`;
-- `overrides.json`.
+- `overrides.json`;
+- `english.json`.
 
 Never commit, paste or upload these files. The official texts are the website's copyrighted material, kept only as a private reference. After a run, remove the owner session with:
 

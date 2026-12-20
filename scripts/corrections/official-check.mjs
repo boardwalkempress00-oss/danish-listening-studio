@@ -114,15 +114,21 @@ export async function correctLesson(
     served: served.data,
     sentences: withOverrides(plan.sentences, overrides, original.data),
   });
-  const indexes = applied.map((a) => a.index);
+  const indexes = applied.filter((a) => !a.keepEnglish).map((a) => a.index);
   const english =
     indexes.length > 0
       ? englishFor(translate(document, join(dir, "translate")), indexes)
       : new Map();
+  // Reviewed English (1-based sentence number → English) for translation errors.
+  const englishFile = join(dir, "english.json");
+  const reviewed = existsSync(englishFile) ? JSON.parse(readFileSync(englishFile, "utf8")) : {};
+  for (const [number, text] of Object.entries(reviewed)) english.set(Number(number) - 1, text);
+  report.english_reviewed = Object.keys(reviewed).length;
   const final = withEnglish(document, english);
   const problems = checkDocument(original.data, final);
   const notes = [];
   for (const index of indexes) {
+    if (reviewed[String(index + 1)] !== undefined) continue;
     const found = reviewNotes(final.segments[index].text, englishOf(final.segments[index]));
     if (found.length > 0) notes.push({ sentence: index + 1, notes: found });
   }
@@ -142,6 +148,7 @@ export async function correctLesson(
     kept_manual: keptManual,
     english_review: notes,
     problems,
+    server_translations: pending.length,
     served_before: served.etag,
   });
   writePrivate(join(dir, "corrections.json"), applied);

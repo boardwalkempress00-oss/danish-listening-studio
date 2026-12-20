@@ -1,5 +1,6 @@
 import {
   AUDIO_CONTENT_TYPES,
+  editProblems,
   lessonIdFor,
   PROFILE_FINGERPRINT_PATTERN,
   SHA256_PATTERN,
@@ -13,6 +14,7 @@ import { type AppContext, type AppEnv, allow } from "../app.ts";
 import { AppError, notFound } from "../errors.ts";
 import {
   audioKey,
+  editedTranscriptKey,
   findLesson,
   hex,
   type LessonRow,
@@ -38,7 +40,10 @@ import { lessonId } from "./lessons.ts";
  *   1. PUT  /lessons/:id             register metadata and the expected object hashes
  *   2. PUT  /lessons/:id/audio       upload audio; R2 verifies its SHA-256
  *   3. PUT  /lessons/:id/transcript  upload the bilingual transcript; validated and hashed
- *   4. POST /lessons/:id/complete    verify both objects in R2, then mark the lesson ready
+ *   3b. PUT /lessons/:id/transcript/verified  optional: the transcript corrected before
+ *       publication (ADR 0013), stored as the lesson's corrected version; the uploaded
+ *       transcript stays the restorable original
+ *   4. POST /lessons/:id/complete    verify the objects in R2, then mark the lesson ready
  * A lesson is listed in the library only when it is ready.
  */
 export const ingestRoutes = new Hono<AppEnv>();
@@ -165,11 +170,16 @@ ingestRoutes.put("/lessons/:id", async (c) => {
     await checkQuota(c, r.transcript_size - existing.transcript_size);
     await c.env.DB.prepare(
       `UPDATE lessons SET transcript_sha256 = ?, transcript_size = ?, profile_fingerprint = ?,
-         transcript_uploaded = 0, segment_count = NULL, updated_at = ?
+         transcript_uploaded = 0, segment_count = NULL, edited_sha256 = NULL, edited_size = NULL,
+         edited_at = NULL, updated_at = ?
        WHERE id = ? AND status = 'pending'`,
     )
       .bind(r.transcript_sha256, r.transcript_size, r.profile_fingerprint, now(), id)
       .run();
+    // A verified correction belongs to the old transcript.
+    if (existing.edited_sha256 !== null) {
+      await c.env.MEDIA.delete(editedTranscriptKey(id, existing.edited_sha256));
+    }
     return c.json(toLesson((await findLesson(c.env.DB, id)) as LessonRow), 200);
   }
   await checkQuota(c, r.audio_size + r.transcript_size);
@@ -344,6 +354,107 @@ ingestRoutes.put("/lessons/:id/transcript", async (c) => {
   return c.json(toLesson((await findLesson(c.env.DB, lesson.id)) as LessonRow));
 });
 
+/**
+ * The transcript corrected against the official text before publication (ADR 0013). Only
+ * while the lesson is still pending, so a published lesson and the owner's corrections are
+ * never changed by an upload. Checked with the same rules as an owner correction (timestamps
+ * kept, complete English); never machine-translated here.
+ */
+ingestRoutes.put("/lessons/:id/transcript/verified", async (c) => {
+  allow(c, "owner", "uploader");
+  const id = lessonId(c);
+  const lesson = await findLesson(c.env.DB, id);
+  if (lesson === null) {
+    throw notFound("Lesson");
+  }
+  if (lesson.status !== "pending") {
+    throw new AppError(
+      "conflict",
+      "The lesson is already published; correct it in the transcript editor instead.",
+    );
+  }
+  if (lesson.transcript_uploaded !== 1) {
+    throw new AppError("lesson_incomplete", "Upload the transcript before its verified version.");
+  }
+  const type = (c.req.header("Content-Type") ?? "").split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    throw new AppError("unsupported_media_type", "Content-Type must be application/json.");
+  }
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (bytes.length > c.var.config.maxTranscriptBytes) {
+    throw new AppError(
+      "payload_too_large",
+      `Transcript exceeds ${c.var.config.maxTranscriptBytes} bytes.`,
+    );
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes));
+  } catch {
+    throw invalid("The transcript is not valid UTF-8 JSON.");
+  }
+  const result = validateTranscript(data);
+  if (!result.ok) {
+    throw new AppError("invalid_request", "The transcript violates the transcript contract.", {
+      status: 422,
+      details: result.errors,
+    });
+  }
+  const doc = result.value;
+  if (doc.transcript_id !== lesson.transcript_id || doc.language !== SOURCE_LANGUAGE) {
+    throw new AppError("integrity_mismatch", "The transcript does not belong to this lesson.");
+  }
+  const missing = untranslatedSegments(doc, TRANSLATION_LANGUAGE);
+  if (missing.length > 0) {
+    throw new AppError(
+      "translation_incomplete",
+      `${missing.length} speech segment(s) have no English translation.`,
+      { details: missing.slice(0, 20).map((segment) => `segment ${segment}`) },
+    );
+  }
+  const stored = await c.env.MEDIA.get(transcriptKey(id));
+  if (stored === null) {
+    throw new AppError("lesson_incomplete", "Upload the transcript before its verified version.");
+  }
+  const problems = editProblems((await stored.json()) as typeof doc, doc);
+  if (problems.length > 0) {
+    throw new AppError("invalid_request", "The correction is not allowed.", {
+      status: 422,
+      details: problems,
+    });
+  }
+  const sha256 = await sha256Hex(bytes);
+  const edited = sha256 === lesson.transcript_sha256 ? null : sha256;
+  if (edited !== null && edited !== lesson.edited_sha256) {
+    await checkQuota(c, bytes.length - (lesson.edited_size ?? 0));
+    await putVerified(c, editedTranscriptKey(id, edited), bytes.buffer, edited, "application/json");
+  }
+  const updated = await c.env.DB.prepare(
+    `UPDATE lessons SET edited_sha256 = ?, edited_size = ?, edited_at = ?, updated_at = ?
+     WHERE id = ? AND status = 'pending' AND transcript_sha256 = ?`,
+  )
+    .bind(
+      edited,
+      edited === null ? null : bytes.length,
+      edited === null ? null : now(),
+      now(),
+      id,
+      lesson.transcript_sha256,
+    )
+    .run();
+  if (updated.meta.changes !== 1) {
+    // Published or re-registered meanwhile: keep nothing of this request.
+    if (edited !== null && edited !== lesson.edited_sha256) {
+      await c.env.MEDIA.delete(editedTranscriptKey(id, edited));
+    }
+    throw new AppError("conflict", "The lesson changed while its verified version was uploaded.");
+  }
+  if (lesson.edited_sha256 !== null && lesson.edited_sha256 !== edited) {
+    await c.env.MEDIA.delete(editedTranscriptKey(id, lesson.edited_sha256));
+  }
+  return c.json(toLesson((await findLesson(c.env.DB, id)) as LessonRow));
+});
+
 ingestRoutes.post("/lessons/:id/complete", async (c) => {
   allow(c, "owner", "uploader");
   const id = lessonId(c);
@@ -361,6 +472,20 @@ ingestRoutes.post("/lessons/:id/complete", async (c) => {
   const transcript =
     lesson.transcript_uploaded === 1 &&
     (await storedMatches(c, transcriptKey(id), lesson.transcript_size, lesson.transcript_sha256));
+  const verified =
+    lesson.edited_sha256 === null ||
+    (lesson.edited_size !== null &&
+      (await storedMatches(
+        c,
+        editedTranscriptKey(id, lesson.edited_sha256),
+        lesson.edited_size,
+        lesson.edited_sha256,
+      )));
+  if (!verified) {
+    throw new AppError("lesson_incomplete", "The lesson is missing verified uploads.", {
+      details: ["verified transcript"],
+    });
+  }
   if (!audio || !transcript) {
     await c.env.DB.prepare(
       "UPDATE lessons SET audio_uploaded = ?, transcript_uploaded = ?, updated_at = ? WHERE id = ?",

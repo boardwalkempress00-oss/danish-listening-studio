@@ -9,7 +9,7 @@
 // - anonymous requests (and forged Access tokens or cookies) never reach the app or its data;
 // - the monitor token reads only /health, /usage and /me;
 // - the uploader token can register lessons but cannot read the library, media, progress,
-//   vocabulary or usage, nor delete or edit lessons;
+//   vocabulary or usage, nor delete or edit lessons, nor change a published lesson's transcript;
 // - oversized audio is refused (413) before anything is stored;
 // - the R2 bucket is not reachable without credentials;
 // - the web app shell, manifest, service worker, icons and security headers are served.
@@ -208,6 +208,29 @@ export async function liveCheck({
       `uploader refused ${method} ${lessonPath} (HTTP ${response.status})`,
     );
   }
+  // The verified transcript before publication (ADR 0013) never changes a published lesson.
+  if (lesson) {
+    const verified = await request(`${lessonPath}/transcript/verified`, {
+      auth: uploader,
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    record(
+      verified.status === 409 && (await code(verified)) === "conflict",
+      `uploader cannot change the published lesson ${lesson} (HTTP ${verified.status})`,
+    );
+  }
+  const monitorVerified = await request(`${lessonPath}/transcript/verified`, {
+    auth: monitor,
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+  record(
+    monitorVerified.status === 403,
+    `monitor refused PUT verified transcript (HTTP ${monitorVerified.status})`,
+  );
   if (lesson) {
     const own = await request(lessonPath, { auth: uploader });
     const ownBody = own.status === 200 ? await own.json() : {};

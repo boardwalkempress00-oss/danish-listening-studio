@@ -4,7 +4,7 @@
 // on its page. Pages are fetched one at a time with a pause, cached in the Git-ignored data
 // folder, and used only as a private linguistic reference: never committed, logged or published.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export const SITE = "https://danskioererne.dk";
@@ -74,4 +74,12 @@ export async function fetchCached(
   mkdirSync(dirname(cacheFile), { recursive: true });
   writeFileSync(cacheFile, text, { mode: 0o600 });
   return text;
+}
+
+/** The podcast sitemap, refreshed once a day (new episodes appear there). */
+export function sitemap(cacheFile, options) {
+  if (existsSync(cacheFile) && Date.now() - statSync(cacheFile).mtimeMs > 86_400_000) {
+    rmSync(cacheFile);
+  }
+  return fetchCached(`${SITE}/podcast-sitemap.xml`, cacheFile, options);
 }

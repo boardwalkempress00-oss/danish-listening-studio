@@ -86,10 +86,12 @@ Boundaries:
 
 ### Dansk i ørerne transcripts
 
-- New Dansk i ørerne recordings are checked against their official episode text on danskioererne.dk before they are relied on: `scripts/add-lessons.sh --podcast "Dansk i ørerne"` runs `scripts/corrections/official-check.mjs` after the upload ([ADR 0013](docs/architecture/adr/0013-official-transcript-verification.md), [runbook](docs/runbooks/official-transcripts.md)).
-- Whisper provides speech recognition and timing; the official text is the linguistic reference for spelling, names, punctuation and recognition errors. Keep the spoken wording where the speaker differs from the text, flag uncertain differences instead of inventing corrections, and never move words between sentences or change sentence times.
-- Publish only through the transcript revision API, so the AI original stays restorable; keep the owner's manual corrections; never recheck a lesson with `published.json` unless asked.
-- Official texts are copyrighted: fetch politely from the site only, keep them and all working transcripts in the Git-ignored `data/transcripts/corrections/`, never commit, log or send them to external AI services. Tests use invented sentences.
+- New Dansk i ørerne recordings are verified against their official episode text on danskioererne.dk **locally, before publication**. `scripts/add-lessons.sh --podcast "Dansk i ørerne"` runs `scripts/corrections/prepare.mjs` between processing and upload, then uploads with `--require-verification` ([ADR 0013](docs/architecture/adr/0013-official-transcript-verification.md), [runbook](docs/runbooks/official-transcripts.md)).
+- Whisper provides speech recognition and timing; the official text is the linguistic reference for spelling, names, punctuation and recognition errors. Keep the spoken wording where the speaker differs from the text. Flag uncertain differences instead of inventing corrections. Never move words between sentences or change sentence times.
+- Translate English from the corrected Danish with the local OPUS-MT model. Routine processing and upload need no browser sign-in and no Workers AI: the verified transcript goes up in the same upload (`PUT /lessons/:id/transcript/verified`, pending lessons only), and the AI transcript stays the restorable original.
+- If the official text is unavailable or doesn't match, keep the lesson local as pending verification. Publish it unverified only when the owner asks (`--publish-unverified`).
+- Lessons already in the library are corrected only through the owner revision API (`official-check.mjs`). Keep the owner's manual corrections, and never recheck a lesson with `published.json` unless asked.
+- Official texts are copyrighted. Fetch them politely, from the site only. Keep them and all working transcripts in the Git-ignored `data/transcripts/`. Never commit or log them, or send them to external AI services. Tests use invented sentences.
 
 ## Working agreement
 

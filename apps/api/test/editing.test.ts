@@ -360,6 +360,29 @@ describe("automatic English for corrected Danish", () => {
     expect(now.doc.segments[0]!.words).toEqual(danishOnly(doc).segments[0]!.words);
   });
 
+  it("keeps the English when a correction does not change the meaning", async () => {
+    const { f, doc, etag } = await published();
+    const { ai, calls } = fakeAi();
+    const response = await save(f.id, danishOnly(doc, "Hej, og velkommen"), etag, {
+      env: { AI: ai },
+    });
+    expect(response.status).toBe(200);
+    expect(calls).toEqual([]);
+    expect(((await response.json()) as EditResult).transcript.segments[0]!.translations).toEqual(
+      doc.segments[0]!.translations,
+    );
+  });
+
+  it("translates again when a question mark changes the meaning", async () => {
+    const { f, doc, etag } = await published();
+    const { ai, calls } = fakeAi();
+    const response = await save(f.id, danishOnly(doc, "Hej og velkommen?"), etag, {
+      env: { AI: ai },
+    });
+    expect(response.status).toBe(200);
+    expect(calls.map((call) => call.input.text)).toEqual(["Hej og velkommen?"]);
+  });
+
   it("keeps English the owner wrote and calls no translator", async () => {
     const { f, doc, etag } = await published();
     const { ai, calls } = fakeAi();

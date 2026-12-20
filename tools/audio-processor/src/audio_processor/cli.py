@@ -895,6 +895,20 @@ def upload_command(
         Path | None,
         typer.Option("--translation-model-path", metavar="DIR", help=_TRANSLATION_MODEL_PATH_HELP),
     ] = None,
+    require_verification: Annotated[
+        bool,
+        typer.Option(
+            "--require-verification",
+            help="Keep back lessons not yet verified against their official transcript.",
+        ),
+    ] = False,
+    publish_unverified: Annotated[
+        bool,
+        typer.Option(
+            "--publish-unverified",
+            help="With --require-verification: publish unverified lessons anyway.",
+        ),
+    ] = False,
     quiet: Annotated[
         bool, typer.Option("--quiet", "-q", help="Suppress progress and the summary text.")
     ] = False,
@@ -908,7 +922,8 @@ def upload_command(
     Authenticates with the Cloudflare Access service token in DLS_ACCESS_CLIENT_ID and
     DLS_ACCESS_CLIENT_SECRET; a local development API on 127.0.0.1, localhost or ::1
     (`npm start`) needs no token. Files above 95 MiB are refused. Safe to repeat: uploaded
-    lessons are skipped and interrupted uploads resume.
+    lessons are skipped and interrupted uploads resume. A transcript verified against the
+    official text (scripts/corrections/prepare.mjs) is published as the corrected version.
     """
     try:
         files = discover_inputs(inputs, recursive=recursive)
@@ -927,6 +942,8 @@ def upload_command(
             profile,
             podcast=podcast,
             progress=lambda message: _progress(message, quiet=quiet),
+            require_verification=require_verification,
+            publish_unverified=publish_unverified,
         )
         report, report_path = uploader.run(files)
     except AudioProcessingError as error:

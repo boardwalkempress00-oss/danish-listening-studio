@@ -6,12 +6,16 @@ Protocol (every step is idempotent on the server, so any step can be retried)::
     PUT  /api/v1/lessons/<lesson_id>          register metadata and the expected SHA-256s
     PUT  /api/v1/lessons/<lesson_id>/audio    audio bytes (the server's R2 write verifies the hash)
     PUT  /api/v1/lessons/<lesson_id>/transcript  bilingual transcript (validated by the server)
-    POST /api/v1/lessons/<lesson_id>/complete the server verifies both objects, then publishes
+    PUT  /api/v1/lessons/<lesson_id>/transcript/verified  optional: the version corrected against
+                                              the official text (scripts/corrections, ADR 0013)
+    POST /api/v1/lessons/<lesson_id>/complete the server verifies the objects, then publishes
 
 Only lessons completed by ``batch`` for the selected processing profile, with English
 translations, and whose local files still match their manifest are uploaded. Network
 errors, 429 and 5xx responses are retried with exponential backoff; other errors fail
-the file and the run continues. Credentials come from the environment and never appear
+the file and the run continues. With ``require_verification``, a lesson whose official-text
+check is still pending is kept back (``pending_verification``) unless ``publish_unverified``.
+Credentials come from the environment and never appear
 in reports or messages. A local development API on a loopback address (``npm start``)
 needs no credentials: it authenticates its own local user.
 """
@@ -19,6 +23,7 @@ needs no credentials: it authenticates its own local user.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import secrets
 import time
@@ -65,7 +70,11 @@ CONTENT_TYPES: Mapping[str, str] = {
     ".flac": "audio/flac",
 }
 
-UploadStatus = Literal["uploaded", "skipped", "failed", "not_processed"]
+UploadStatus = Literal["uploaded", "skipped", "failed", "not_processed", "pending_verification"]
+#: Written next to the lesson by scripts/corrections/prepare.mjs (private, no transcript text).
+VERIFICATION_FILE = "verification.json"
+VERIFIED_FILE = "transcript.verified.json"
+UNCHECKED = "not checked against the official transcript"
 
 
 class UploadError(AudioProcessingError):
@@ -265,7 +274,7 @@ def _json(raw: bytes) -> dict[str, Any]:
 class UploadStep(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    step: Literal["register", "audio", "transcript", "complete"]
+    step: Literal["register", "audio", "transcript", "verified", "complete"]
     status: Literal["done", "skipped"]
 
 
@@ -293,10 +302,27 @@ class UploadReport(BaseModel):
     files: list[UploadFileResult] = Field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
-        counts = dict.fromkeys(("uploaded", "skipped", "failed", "not_processed"), 0)
+        counts = dict.fromkeys(
+            ("uploaded", "skipped", "failed", "not_processed", "pending_verification"), 0
+        )
         for item in self.files:
             counts[item.status] += 1
         return counts
+
+
+class VerificationRecord(BaseModel):
+    """Result of the official-transcript check of one processed lesson."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    record_version: Literal[1] = 1
+    status: Literal["verified", "pending"]
+    reason: str | None = None
+    checked_at: str
+    #: SHA-256 of the processed transcript the check started from.
+    transcript_sha256: str
+    #: SHA-256 of the verified transcript (status "verified").
+    verified_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -310,6 +336,30 @@ class LocalLesson:
     duration_ms: int
     transcript: bytes
     transcript_sha256: str
+    #: The transcript corrected against the official text, when the check verified it.
+    verified: bytes | None = None
+    #: Why there is no verified transcript (None when there is one).
+    unverified_reason: str | None = UNCHECKED
+
+
+def _verification(directory: Path, transcript_sha256: str) -> tuple[bytes | None, str | None]:
+    """The verified transcript, or None and the reason it is not verified.
+
+    Raises:
+        OutputFileError: The verified transcript does not match its record.
+    """
+    path = directory / VERIFICATION_FILE
+    if not path.is_file():
+        return None, UNCHECKED
+    record = VerificationRecord.model_validate_json(path.read_bytes())
+    if record.transcript_sha256 != transcript_sha256:
+        return None, "the check belongs to an earlier transcript; run it again"
+    if record.status == "pending":
+        return None, record.reason or UNCHECKED
+    verified = (directory / VERIFIED_FILE).read_bytes()
+    if hashlib.sha256(verified).hexdigest() != record.verified_sha256:
+        raise OutputFileError("The verified transcript does not match its record; check again.")
+    return verified, None
 
 
 def _now() -> str:
@@ -352,6 +402,7 @@ def local_lesson(audio: Path, output_dir: Path, profile: ProcessingProfile) -> L
     if manifest.audio.sha256 != audio_sha256:
         raise OutputFileError(f"Lesson {lesson_id}: the manifest belongs to other audio.")
     transcript = (directory / FINAL_FILE).read_bytes()
+    verified, unverified_reason = _verification(directory, manifest.transcript_sha256)
     return LocalLesson(
         lesson_id=lesson_id,
         transcript_id=transcript_id,
@@ -362,6 +413,8 @@ def local_lesson(audio: Path, output_dir: Path, profile: ProcessingProfile) -> L
         duration_ms=max(1, round(manifest.audio.duration_seconds * 1000)),
         transcript=transcript,
         transcript_sha256=manifest.transcript_sha256,
+        verified=verified,
+        unverified_reason=unverified_reason,
     )
 
 
@@ -372,6 +425,10 @@ class Uploader:
     profile: ProcessingProfile
     podcast: str | None = None
     progress: Callable[[str], None] = lambda message: None
+    #: Keep back lessons without a verified transcript (podcasts with an official text).
+    require_verification: bool = False
+    #: With ``require_verification``: publish unverified lessons anyway (the owner's choice).
+    publish_unverified: bool = False
 
     def run(self, inputs: Sequence[Path]) -> tuple[UploadReport, Path]:
         """Uploads every input's lesson and writes a report. Returns the report and its path.
@@ -400,6 +457,14 @@ class Uploader:
                     result.status, result.reason = "skipped", "same audio as an earlier input"
                     continue
                 seen.add(lesson.lesson_id)
+                held = self.require_verification and not self.publish_unverified
+                if lesson.verified is None and held:
+                    if self._published(lesson.lesson_id):
+                        result.status, result.reason = "skipped", "already uploaded"
+                    else:
+                        result.status = "pending_verification"
+                        result.reason = lesson.unverified_reason
+                    continue
                 self._upload(lesson, path, result)
             except NotProcessedError:
                 result.status = "not_processed"
@@ -411,6 +476,16 @@ class Uploader:
         failed = any(item.status == "failed" for item in report.files)
         report.status = "completed_with_failures" if failed else "completed"
         return report, self._write_report(report)
+
+    def _published(self, lesson_id: str) -> bool:
+        """Whether the lesson is already in the library (so it is not pending verification)."""
+        try:
+            state = self.client.request("GET", f"/lessons/{lesson_id}").body
+        except UploadError as error:
+            if error.status == 404:
+                return False
+            raise
+        return state.get("status") == "ready"
 
     def _upload(self, lesson: LocalLesson, path: Path, result: UploadFileResult) -> None:
         base = f"/lessons/{lesson.lesson_id}"
@@ -455,6 +530,14 @@ class Uploader:
                 "PUT", f"{base}/transcript", body=lesson.transcript, content_type="application/json"
             )
             result.steps.append(UploadStep(step="transcript", status="done"))
+        if lesson.verified is not None:
+            self.client.request(
+                "PUT",
+                f"{base}/transcript/verified",
+                body=lesson.verified,
+                content_type="application/json",
+            )
+            result.steps.append(UploadStep(step="verified", status="done"))
         final = self.client.request("POST", f"{base}/complete").body
         if final.get("status") != "ready":
             raise UploadError("The server did not publish the lesson.")

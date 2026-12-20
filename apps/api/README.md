@@ -16,7 +16,8 @@ Cloudflare Worker (Hono, TypeScript) that owns all access to D1 and R2. Design: 
 | `PUT /lessons/:id`                                 | owner, uploader          | Register a lesson (idempotent)                                                  |
 | `PUT /lessons/:id/audio`                           | owner, uploader          | Upload audio; SHA-256 verified by R2                                            |
 | `PUT /lessons/:id/transcript`                      | owner, uploader          | Upload a bilingual transcript (contract v1, fully translated)                   |
-| `POST /lessons/:id/complete`                       | owner, uploader          | Re-verify both objects, mark `ready`                                            |
+| `PUT /lessons/:id/transcript/verified`             | owner, uploader          | Pending lessons only: transcript verified before publication (ADR 0013)         |
+| `POST /lessons/:id/complete`                       | owner, uploader          | Re-verify the objects, mark `ready`                                             |
 | `GET`/`HEAD /lessons/:id/audio`                    | owner                    | Audio with single-range `206`/`416`, ETag, `If-Range`                           |
 | `GET /lessons/:id/transcript`                      | owner                    | Bilingual transcript: the correction if any; `?version=original` for the AI one |
 | `PUT /lessons/:id/transcript/edit`                 | owner                    | Save a corrected transcript; needs `If-Match: "<sha256>"` (412 if stale)        |

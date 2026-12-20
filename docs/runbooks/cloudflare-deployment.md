@@ -21,7 +21,7 @@ Lessons must first be completed by `audio-processor batch` ([bilingual batch run
 scripts/infra/terraform.sh upload <env> <audio files or folders> -o <batch output dir> --podcast "<name>"
 ```
 
-The wrapper reads the environment's hostname and uploader token from the Terraform state, passes the token to `audio-processor upload` in its environment only, and never prints it. `scripts/add-lessons.sh` runs the batch and this upload in one go ([daily-use guide](../daily-use.md)).
+The wrapper reads the environment's hostname and uploader token from the Terraform state, passes the token to `audio-processor upload` in its environment only, and never prints it. `scripts/add-lessons.sh` runs the batch and this upload in one go ([daily-use guide](../daily-use.md)). With `--require-verification`, lessons without a transcript verified against the official text ([official transcript check](official-transcripts.md)) are kept back as `pending_verification`; `--publish-unverified` publishes them anyway.
 
 Use the same `--model` and `--translation-model-path` as the batch run: only lessons completed for that processing profile are uploaded. The command is safe to rerun; it resumes interrupted uploads without re-sending finished audio and writes a report to `<output>/reports/upload-*.json`. Exit code 1 means at least one file failed; the report says which step.
 

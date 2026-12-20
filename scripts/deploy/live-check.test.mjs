@@ -67,6 +67,10 @@ function site(breaks = "") {
         duration_ms: 420,
       });
     }
+    if (pathname.endsWith("/transcript/verified") && role === "uploader") {
+      if (breaks === "verified") return json(200, { status: "ready" });
+      return json(409, { error: { code: "conflict" } });
+    }
     if (pathname === `/api/v1/lessons/${LESSON}` && method === "GET" && role === "uploader") {
       return json(200, { status: "ready" });
     }
@@ -125,5 +129,13 @@ test("refuses plain HTTP", async () => {
   await assert.rejects(
     liveCheck({ url: "http://example.com", uploader, monitor, fetch: site() }),
     /HTTPS/,
+  );
+});
+
+test("fails when the uploader can change a published lesson's transcript", async () => {
+  const failed = (await run("verified")).filter((r) => r.state === "FAIL");
+  assert.deepEqual(
+    failed.map((r) => r.message),
+    [`uploader cannot change the published lesson ${LESSON} (HTTP 200)`],
   );
 });

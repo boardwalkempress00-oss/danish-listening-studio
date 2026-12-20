@@ -157,6 +157,7 @@ Phases are sequential targets, not commitments to dates.
 | 7. Progress sync | Cross-device progress with conflict handling | Implemented (Milestone 4) |
 | 8. Production release | Deployment workflow, environment protection, smoke tests, rollback, monitoring, cost safeguards, runbooks | Released (Milestone 5): DEV, TEST and PROD live and verified; [production runbook](docs/runbooks/production.md) |
 | 9. Transcript corrections | Owner edits Danish words, sentences and English translations in the app; corrected Danish gets new English automatically; timestamps preserved, original restorable | Implemented ([ADR 0011](docs/architecture/adr/0011-transcript-corrections.md), [ADR 0012](docs/architecture/adr/0012-automatic-retranslation.md), [daily use](docs/daily-use.md#correct-a-transcript)) |
+| 10. Official transcript check | Dansk i ørerne lessons verified against the official episode text; corrections published as revisions, timing and spoken wording kept | Implemented ([ADR 0013](docs/architecture/adr/0013-official-transcript-verification.md), [runbook](docs/runbooks/official-transcripts.md)) |
 
 ## Cost optimization strategy
 
@@ -181,7 +182,7 @@ The goal is to operate within Cloudflare's free tier, but **zero cost is not gua
 | CI validation workflow (actionlint, Markdown lint, Gitleaks, repository validation, Python Quality, TypeScript Quality, End-to-end, Terraform Validation, CI Quality Gate) | Implemented; see [CI governance](docs/architecture/ci-governance.md) |
 | Branch governance (`main` ruleset, required `CI Quality Gate`, squash merge) | Implemented |
 | Application build, test and deployment workflows | Python processor: lint, type-check, tests with coverage, build and wheel smoke test in CI. TypeScript: Biome, type-check, Vitest in `workerd`, Wrangler dry-run build. Terraform: fmt, validate, tests. Deployment: `Deploy` workflow (CI-gated, GitHub environments `dev`, `test`, `prod` with owner approval, smoke test, automatic rollback) and daily `Monitor` workflow; see the [production runbook](docs/runbooks/production.md) |
-| Tests | Python processor: 941 tests, 100% line and branch coverage. Shared: 74. Web: 89 (Vitest, jsdom). API: 120 plus 5 configuration checks. Local, infrastructure and deployment scripts: 51. End-to-end: 10 Playwright tests on desktop and mobile viewports against the local stack. All run in CI ([testing strategy](docs/architecture/testing-strategy.md)) |
+| Tests | Python processor: 941 tests, 100% line and branch coverage. Shared: 75. Web: 89 (Vitest, jsdom). API: 120 plus 5 configuration checks. Local, infrastructure, deployment and correction scripts: 66. End-to-end: 10 Playwright tests on desktop and mobile viewports against the local stack. All run in CI ([testing strategy](docs/architecture/testing-strategy.md)) |
 | Deployments | PROD (`https://dls-api-prod.<subdomain>.workers.dev`, real lessons), TEST and DEV (synthetic lessons only), all at 64522d6; daily monitoring of all three |
 
 The repository is hosted on GitHub. Since 2026-11-30, the `main` ruleset requires changes to arrive through pull requests that pass the CI Quality Gate.

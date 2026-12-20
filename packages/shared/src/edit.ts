@@ -273,6 +273,22 @@ export function danishOf(segment: TranscriptSegment): string {
   return tokenize(segment.text).join(" ");
 }
 
+/**
+ * A sentence's words as spoken: lowercase letters and digits only. Punctuation, capitalization
+ * and how words are joined do not change what an English translation describes.
+ */
+export function spokenWordsOf(segment: TranscriptSegment): string {
+  return tokenize(segment.text)
+    .map((token) =>
+      token
+        .normalize("NFC")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, ""),
+    )
+    .filter((token) => token !== "")
+    .join(" ");
+}
+
 function englishOf(segment: TranscriptSegment): string {
   return segment.translations[EDIT_TRANSLATION_LANGUAGE]?.text ?? "";
 }
@@ -288,8 +304,9 @@ export interface RetranslationPlan {
  * Which corrected sentences need new English, so a save never keeps English that describes
  * Danish that is no longer there.
  *
- * A sentence needs it when its Danish differs from `base` (the version the edit started from)
- * while its English is still `base`'s: only the Danish was corrected. English the owner wrote
+ * A sentence needs it when its Danish words differ from `base` (the version the edit started
+ * from) while its English is still `base`'s: only the Danish was corrected. Corrections of
+ * punctuation or capitalization alone keep the English. English the owner wrote
  * is kept. When the Danish is back to the uploaded `original`, its original English is used
  * instead of a new translation; when no speech is left, the English is removed.
  */
@@ -308,14 +325,17 @@ export function planRetranslation(
   const segments = edited.segments.map((segment, index) => {
     const before = base.segments[index] as TranscriptSegment;
     const danish = danishOf(segment);
-    if (danish === danishOf(before) || englishOf(segment) !== englishOf(before)) {
+    if (
+      spokenWordsOf(segment) === spokenWordsOf(before) ||
+      englishOf(segment) !== englishOf(before)
+    ) {
       return segment;
     }
     if (!containsSpeechText(danish)) {
       return withEnglishText(segment, "");
     }
     const uploaded = original.segments[index] as TranscriptSegment;
-    if (danish === danishOf(uploaded) && englishOf(uploaded) !== "") {
+    if (spokenWordsOf(segment) === spokenWordsOf(uploaded) && englishOf(uploaded) !== "") {
       return withEnglishText(segment, englishOf(uploaded));
     }
     sentences.push(index);

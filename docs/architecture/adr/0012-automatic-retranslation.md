@@ -13,6 +13,7 @@ The local pipeline is unavailable when the Mac is off, so translation must run e
 
 1. **Which sentences are translated** (`planRetranslation` in `@dls/shared`, used by the API and the editor):
    - A sentence is translated when its Danish differs from the version the edit started from **and** its English is still that version's English.
+   - A change of punctuation or capitals alone is not new Danish: the English is kept (`spokenWordsOf`, added with [ADR 0013](0013-official-transcript-verification.md)).
    - English the owner typed is kept as written.
    - If the Danish is back to the uploaded original, the original (OPUS-MT) English is reused and nothing is translated.
    - If no speech is left (music or noise markers only), the English is removed.
